@@ -68,6 +68,9 @@
 static BOOL isDownloadFlied = NO;
 
 -(BOOL)elementShouldShow{
+    if (DYPlusCachedBool(@"DYYYHideCommentLongPressSaveImage")) {
+        return NO;
+    }
     BOOL DYPlusFourceDownloadEmotion = DYPlusCachedBool(@"DYYYFourceDownloadEmotion");
     if(DYPlusFourceDownloadEmotion){
         AWECommentLongPressPanelContext *commentPageContext = [self commentPageContext];
@@ -295,55 +298,150 @@ static __weak YYAnimatedImageView *targetStickerView = nil;
 %end
 %end
 
-static AWEIMReusableCommonCell *currentCell;
-
-%hook AWEIMCustomMenuComponent
-- (void)msg_showMenuForBubbleFrameInScreen:(CGRect)bubbleFrame tapLocationInScreen:(CGPoint)tapLocation menuItemList:(id)menuItems moreEmoticon:(BOOL)moreEmoticon onCell:(id)cell extra:(id)extra {
-	if (!DYPlusCachedBool(@"DYYYForceDownloadIMEmotion")) {
-		%orig(bubbleFrame, tapLocation, menuItems, moreEmoticon, cell, extra);
-		return;
+static id DYPlusIMMenuItemsWithSaveSticker(id menuItems, id cell) {
+	if (!DYPlusCachedBool(@"DYYYForceDownloadIMEmotion") || ![menuItems isKindOfClass:[NSArray class]]) {
+		return menuItems;
 	}
-	NSArray *originalMenuItems = menuItems;
+	NSArray *originalMenuItems = (NSArray *)menuItems;
+	for (id existing in originalMenuItems) {
+		if ([existing respondsToSelector:@selector(title)] &&
+		    [[existing title] isEqualToString:@"保存表情"]) {
+			return menuItems;
+		}
+	}
+	id contextObj = [cell respondsToSelector:@selector(currentContext)]
+		? [(AWEIMReusableCommonCell *)cell currentContext] : nil;
+	if (![contextObj respondsToSelector:@selector(message)]) {
+		return menuItems;
+	}
+	id message = [(AWEIMMessageComponentContext *)contextObj message];
+	Class giphyClass = %c(AWEIMGiphyMessage);
+	if (!giphyClass || ![message isKindOfClass:giphyClass]) {
+		return menuItems;
+	}
+	AWEIMGiphyMessage *giphyMessage = (AWEIMGiphyMessage *)message;
+	NSString *urlString = nil;
+	if (giphyMessage.giphyURL && [giphyMessage.giphyURL respondsToSelector:@selector(originURLList)] &&
+	    giphyMessage.giphyURL.originURLList.count > 0) {
+		id first = giphyMessage.giphyURL.originURLList.firstObject;
+		if ([first isKindOfClass:[NSString class]]) {
+			urlString = (NSString *)first;
+		}
+	}
+	if (urlString.length == 0 && [giphyMessage respondsToSelector:@selector(animateURL)]) {
+		NSString *fallback = giphyMessage.animateURL;
+		if ([fallback isKindOfClass:[NSString class]] && fallback.length > 0) {
+			urlString = fallback;
+		}
+	}
+	if (urlString.length == 0) {
+		return menuItems;
+	}
 
-	NSMutableArray *newMenuItems = [originalMenuItems mutableCopy];
-	currentCell = (AWEIMReusableCommonCell *)cell;
-
-	AWEIMCustomMenuModel *newMenuItem1 = [%c(AWEIMCustomMenuModel) new];
-	newMenuItem1.title = @"保存表情";
-	newMenuItem1.imageName = @"im_emoticon_interactive_tab_new";
-	newMenuItem1.willPerformMenuActionSelectorBlock = ^(id arg1) {
-	  AWEIMMessageComponentContext *context = (AWEIMMessageComponentContext *)currentCell.currentContext;
-	  if ([context.message isKindOfClass:%c(AWEIMGiphyMessage)]) {
-		  AWEIMGiphyMessage *giphyMessage = (AWEIMGiphyMessage *)context.message;
-		  if (giphyMessage.giphyURL && giphyMessage.giphyURL.originURLList.count > 0) {
-			  NSURL *url = [NSURL URLWithString:giphyMessage.giphyURL.originURLList.firstObject];
-			  [DYPlusManager downloadMedia:url
-					   mediaType:MediaTypeHeic
-					  completion:^(BOOL success){
-					  }];
-		  }
+	NSString *capturedURL = [urlString copy];
+	AWEIMCustomMenuModel *saveItem = [%c(AWEIMCustomMenuModel) new];
+	if (!saveItem) {
+		return menuItems;
+	}
+	saveItem.title = @"保存表情";
+	saveItem.imageName = @"im_emoticon_interactive_tab_new";
+	saveItem.trackerName = @"保存表情";
+	saveItem.willPerformMenuActionSelectorBlock = ^(__unused id arg1) {
+	  NSURL *url = [NSURL URLWithString:capturedURL];
+	  if (url) {
+		  [DYPlusManager downloadMedia:url
+				   mediaType:MediaTypeHeic
+				  completion:^(__unused BOOL success){
+				  }];
 	  }
 	};
-	newMenuItem1.trackerName = @"保存表情";
-	AWEIMMessageComponentContext *context = (AWEIMMessageComponentContext *)currentCell.currentContext;
-	if ([context.message isKindOfClass:%c(AWEIMGiphyMessage)]) {
-		[newMenuItems addObject:newMenuItem1];
-	}
-	%orig(bubbleFrame, tapLocation, newMenuItems, moreEmoticon, cell, extra);
+
+	NSMutableArray *newMenuItems = [originalMenuItems mutableCopy];
+	[newMenuItems addObject:saveItem];
+	return newMenuItems;
 }
 
+%group DYPlusIMCustomMenu407
+%hook AWEIMCustomMenuComponent
+- (void)msg_showMenuForBubbleFrameInScreen:(CGRect)bubbleFrame
+		      tapLocationInScreen:(CGPoint)tapLocation
+			     menuItemList:(id)menuItems
+			 menuPanelOptions:(NSUInteger)options
+			     moreEmoticon:(BOOL)moreEmoticon
+				   onCell:(id)cell
+				    extra:(id)extra {
+	id updatedItems = DYPlusIMMenuItemsWithSaveSticker(menuItems, cell);
+	%orig(bubbleFrame, tapLocation, updatedItems, options, moreEmoticon, cell, extra);
+}
 %end
+%end
+
+%group DYPlusIMCustomMenu407DualLocation
+%hook AWEIMCustomMenuComponent
+- (void)msg_showMenuForBubbleFrameInScreen:(CGRect)bubbleFrame
+		     highLocationInScreen:(CGPoint)highLocation
+		      lowLocationInScreen:(CGPoint)lowLocation
+		     tryHighLocationFirst:(BOOL)tryHighLocationFirst
+			     menuItemList:(id)menuItems
+			 menuPanelOptions:(NSUInteger)options
+				   onCell:(id)cell
+				    extra:(id)extra {
+	id updatedItems = DYPlusIMMenuItemsWithSaveSticker(menuItems, cell);
+	%orig(bubbleFrame, highLocation, lowLocation, tryHighLocationFirst, updatedItems, options, cell, extra);
+}
+%end
+%end
+
+%group DYPlusIMCustomMenuLegacy
+%hook AWEIMCustomMenuComponent
+- (void)msg_showMenuForBubbleFrameInScreen:(CGRect)bubbleFrame tapLocationInScreen:(CGPoint)tapLocation menuItemList:(id)menuItems moreEmoticon:(BOOL)moreEmoticon onCell:(id)cell extra:(id)extra {
+	id updatedItems = DYPlusIMMenuItemsWithSaveSticker(menuItems, cell);
+	%orig(bubbleFrame, tapLocation, updatedItems, moreEmoticon, cell, extra);
+}
+%end
+%end
+
+static BOOL DYPlusHasExactIMMenuABI(Class cls, SEL selector, const char *expectedTypes) {
+	if (!cls || !selector || !expectedTypes) {
+		return NO;
+	}
+	Method method = class_getInstanceMethod(cls, selector);
+	const char *actual = method ? method_getTypeEncoding(method) : NULL;
+	return actual && strcmp(actual, expectedTypes) == 0;
+}
 
 %ctor {
     %init;
 
+    Class imMenuClass = NSClassFromString(@"AWEIMCustomMenuComponent");
+    if (DYPlusHasExactIMMenuABI(imMenuClass,
+                                @selector(msg_showMenuForBubbleFrameInScreen:tapLocationInScreen:menuItemList:menuPanelOptions:moreEmoticon:onCell:extra:),
+                                "v100@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16{CGPoint=dd}48@64Q72B80@84@92")) {
+        %init(DYPlusIMCustomMenu407);
+    }
+    if (DYPlusHasExactIMMenuABI(imMenuClass,
+                                @selector(msg_showMenuForBubbleFrameInScreen:highLocationInScreen:lowLocationInScreen:tryHighLocationFirst:menuItemList:menuPanelOptions:onCell:extra:),
+                                "v116@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16{CGPoint=dd}48{CGPoint=dd}64B80@84Q92@100@108")) {
+        %init(DYPlusIMCustomMenu407DualLocation);
+    }
+    if (DYPlusHasExactIMMenuABI(imMenuClass,
+                                @selector(msg_showMenuForBubbleFrameInScreen:tapLocationInScreen:menuItemList:moreEmoticon:onCell:extra:),
+                                "v92@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16{CGPoint=dd}48@64B72@76@84") ||
+        DYPlusHasExactIMMenuABI(imMenuClass,
+                                @selector(msg_showMenuForBubbleFrameInScreen:tapLocationInScreen:menuItemList:moreEmoticon:onCell:extra:),
+                                "v92@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16{CGPoint=dd}48@64c72@76@84")) {
+        %init(DYPlusIMCustomMenuLegacy);
+    }
+
     // 动态获取 Swift 类并初始化对应的组
-    Class commentHeaderGeneralClass = objc_getClass("AWECommentPanelHeaderSwiftImpl.CommentHeaderGeneralView");
+    Class commentHeaderGeneralClass = objc_getClass("AWECommentCommerceSwiftImpl.CommentHeaderGeneralView")
+        ?: objc_getClass("AWECommentPanelHeaderSwiftImpl.CommentHeaderGeneralView");
     if (commentHeaderGeneralClass) {
         %init(CommentHeaderGeneralGroup, AWECommentPanelHeaderSwiftImpl_CommentHeaderGeneralView = commentHeaderGeneralClass);
     }
 
-    Class commentHeaderGoodsClass = objc_getClass("AWECommentPanelHeaderSwiftImpl.CommentHeaderGoodsView");
+    Class commentHeaderGoodsClass = objc_getClass("AWECommentCommerceSwiftImpl.CommentHeaderGoodsView")
+        ?: objc_getClass("AWECommentPanelHeaderSwiftImpl.CommentHeaderGoodsView");
     if (commentHeaderGoodsClass) {
         %init(CommentHeaderGoodsGroup, AWECommentPanelHeaderSwiftImpl_CommentHeaderGoodsView = commentHeaderGoodsClass);
     }

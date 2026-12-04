@@ -6,6 +6,7 @@
 //
 
 #import <UIKit/UIKit.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import "Integration/Headers/DYPlusAwemeHeaders.h"
 #import "Services/Media/DYPlusManager.h"
@@ -23,6 +24,24 @@
 #import "UI/PictureInPicture/DYPlusPipPlayer.h"
 #import "UI/Components/DYPlusMenuComponents.h"
 #import "Integration/Interaction/DYPlusPlayInteractionAdditions.h"
+
+static char kDYPlusParallaxKVOContext;
+
+@interface DYPlusVisualDisplayLinkProxy : NSObject
+@property(nonatomic, weak) id target;
+@property(nonatomic, assign) SEL action;
+@end
+
+@implementation DYPlusVisualDisplayLinkProxy
+- (void)handleTick:(CADisplayLink *)displayLink {
+    id strongTarget = self.target;
+    if (!strongTarget || !self.action || ![strongTarget respondsToSelector:self.action]) {
+        [displayLink invalidate];
+        return;
+    }
+    ((void (*)(id, SEL, CADisplayLink *))[strongTarget methodForSelector:self.action])(strongTarget, self.action, displayLink);
+}
+@end
 
 %hook AWEPlayInteractionViewController
 
@@ -1348,9 +1367,9 @@
     NSArray *moduleViews = objc_getAssociatedObject(scrollView, "moduleViews");
     if (!moduleViews) return;
     
-    // 添加滚动监听
-    [scrollView removeObserver:self forKeyPath:@"contentOffset" context:NULL];
-    [scrollView addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionNew context:NULL];
+    // 添加滚动监听（使用独立 KVO context，避免误拆或吞掉其他观察者）
+    @try { [scrollView removeObserver:self forKeyPath:@"contentOffset" context:&kDYPlusParallaxKVOContext]; } @catch (__unused NSException *e) {}
+    [scrollView addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionNew context:&kDYPlusParallaxKVOContext];
     
     // 设置初始状态
     [self updateParallaxEffectsForScrollView:scrollView];
@@ -1358,8 +1377,17 @@
 
 %new
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
-    if ([object isKindOfClass:[UIScrollView class]] && [keyPath isEqualToString:@"contentOffset"]) {
-        [self updateParallaxEffectsForScrollView:(UIScrollView *)object];
+    if (context == &kDYPlusParallaxKVOContext) {
+        if ([object isKindOfClass:[UIScrollView class]] && [keyPath isEqualToString:@"contentOffset"]) {
+            [self updateParallaxEffectsForScrollView:(UIScrollView *)object];
+        }
+        return;
+    }
+    Class hookCls = objc_lookUpClass("AWEPlayInteractionViewController");
+    Class superCls = hookCls ? class_getSuperclass(hookCls) : [self superclass];
+    if (superCls && class_respondsToSelector(superCls, _cmd)) {
+        struct objc_super sup = { self, superCls };
+        ((void (*)(struct objc_super *, SEL, NSString *, id, NSDictionary<NSKeyValueChangeKey, id> *, void *))objc_msgSendSuper)(&sup, _cmd, keyPath, object, change, context);
     }
 }
 
@@ -1370,6 +1398,7 @@
     
     CGFloat scrollOffset = scrollView.contentOffset.y;
     CGFloat screenHeight = scrollView.frame.size.height;
+    if (screenHeight <= 0) return;
     
     // 高性能批量处理
     [CATransaction begin];
@@ -1476,8 +1505,13 @@
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     
-    // 同步显示器刷新率
-    CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(syncWithDisplayRefresh:)];
+    // 同步显示器刷新率（弱代理避免 CADisplayLink 强持有 self）
+    CADisplayLink *oldSyncLink = objc_getAssociatedObject(self, "dyplus_displayLink_syncWith");
+    [oldSyncLink invalidate];
+    DYPlusVisualDisplayLinkProxy *syncProxy = [DYPlusVisualDisplayLinkProxy new];
+    syncProxy.target = self;
+    syncProxy.action = @selector(syncWithDisplayRefresh:);
+    CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:syncProxy selector:@selector(handleTick:)];
     // 强引用保存，便于退出时失效，避免 self 释放后仍回调
     objc_setAssociatedObject(self, "dyplus_displayLink_syncWith", displayLink, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (@available(iOS 15.0, *)) {
@@ -1558,8 +1592,13 @@
     UIScrollView *scrollView = [self findScrollViewInView:rootView];
     if (!scrollView) return;
     
-    // 显示层绘制优化
-    CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(syncRenderLoop:)];
+    // 显示层绘制优化（弱代理避免 CADisplayLink 强持有 self）
+    CADisplayLink *oldSmoothLink = objc_getAssociatedObject(scrollView, "smoothRenderDisplayLink");
+    [oldSmoothLink invalidate];
+    DYPlusVisualDisplayLinkProxy *renderProxy = [DYPlusVisualDisplayLinkProxy new];
+    renderProxy.target = self;
+    renderProxy.action = @selector(syncRenderLoop:);
+    CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:renderProxy selector:@selector(handleTick:)];
     displayLink.preferredFramesPerSecond = 60;
     [displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     objc_setAssociatedObject(scrollView, "smoothRenderDisplayLink", displayLink, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1568,17 +1607,18 @@
     [self preloadVisibleContent:scrollView];
     
     // 添加滚动优化监听器
-    [scrollView addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionNew context:NULL];
+    @try { [scrollView removeObserver:self forKeyPath:@"contentOffset" context:&kDYPlusParallaxKVOContext]; } @catch (__unused NSException *e) {}
+    [scrollView addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionNew context:&kDYPlusParallaxKVOContext];
 }
 
 // 清理新增的 KVO、CADisplayLink 与通知，避免对象释放后仍有主线程回调
 
 - (void)dealloc {
     @try {
-        UIView *rootView = self.view;
-        UIScrollView *scrollView = [self findScrollViewInView:rootView];
+        UIView *rootView = self.viewIfLoaded;
+        UIScrollView *scrollView = rootView ? [self findScrollViewInView:rootView] : nil;
         if (scrollView) {
-            @try { [scrollView removeObserver:self forKeyPath:@"contentOffset"]; } @catch (__unused NSException *e) {}
+            @try { [scrollView removeObserver:self forKeyPath:@"contentOffset" context:&kDYPlusParallaxKVOContext]; } @catch (__unused NSException *e) {}
             CADisplayLink *smoothLink = objc_getAssociatedObject(scrollView, "smoothRenderDisplayLink");
             if (smoothLink) {
                 [smoothLink invalidate];
@@ -1602,7 +1642,10 @@
     // 获取当前活动菜单
     UIViewController *topVC = [DYPlusManager getActiveTopController];
     UIView *overlayView = [topVC.view viewWithTag:9527];
-    if (!overlayView) return;
+    if (!overlayView) {
+        [displayLink invalidate];
+        return;
+    }
     
     // 实时同步视图更新与显示刷新率
     UIScrollView *scrollView = [self findScrollViewInView:overlayView];
@@ -1645,6 +1688,10 @@
         }
     }
     if (!scrollView || !scrollView.window) {
+        if (scrollView) {
+            @try { [scrollView removeObserver:self forKeyPath:@"contentOffset" context:&kDYPlusParallaxKVOContext]; } @catch (__unused NSException *e) {}
+        }
+        [displayLink invalidate];
         return;
     }
     

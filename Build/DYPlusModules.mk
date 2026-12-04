@@ -106,4 +106,5 @@ DYPLUS_SOURCE_FILES := \
 	Sources/DYPlus/Features/Live/DYPlusLiveBottomAvoidance.xm \
 	Sources/DYPlus/Audio/Realtime/DYPlusAudioTap.mm \
 	Sources/DYPlus/Audio/Realtime/DYPlusAudioReport.mm \
-	Sources/DYPlus/Audio/Realtime/DYPlusAudioAnalysis.mm
+	Sources/DYPlus/Audio/Realtime/DYPlusAudioAnalysis.mm \
+	Sources/DYPlus/Diagnostics/DYPlusUILog.m

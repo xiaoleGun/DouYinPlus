@@ -86,7 +86,7 @@ static BOOL DYPlusShareEnabled(void) {
 }
 
 static BOOL DYPlusShareUsesClear(void) {
-    return DYPlusGlassOSAvailable() && DYPlusPrefBool(DYPlusKeySharePanelGlassClear);
+    return NO; // 透明度/色调交给系统，不读取旧 Clear 覆盖键。
 }
 
 static BOOL DYPlusShareColorOpaque(UIColor *color) {
@@ -132,8 +132,7 @@ static UIColor *DYPlusShareEffectTint(UIVisualEffectView *glass, BOOL clear, UIU
 static UIGlassEffect *DYPlusShareMakeEffect(UIVisualEffectView *glass, BOOL clear,
                                         UIUserInterfaceStyle style)
     API_AVAILABLE(ios(26.0)) {
-    UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
-        clear ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
+    UIGlassEffect *effect = DYPlusGlassMakeEffect(NO,style,YES);
     effect.tintColor = DYPlusShareEffectTint(glass, clear, style);
     effect.interactive = YES;
     return effect;

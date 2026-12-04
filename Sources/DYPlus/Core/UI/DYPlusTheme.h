@@ -9,6 +9,8 @@ extern "C" {
 /// 当前是否应使用暗色语义色。优先读取抖音的 AWEUIThemeManager，
 /// 避免系统 trait 被抖音窗口 override 成浅色后误判。
 BOOL DYPlusThemeIsDark(void);
+FOUNDATION_EXPORT NSNotificationName const DYPlusHostThemeDidChangeNotification;
+void DYPlusScheduleHostThemeRefresh(void);
 
 UIColor *DYPlusThemeBackgroundColor(void);
 UIColor *DYPlusThemeSurfaceColor(void);

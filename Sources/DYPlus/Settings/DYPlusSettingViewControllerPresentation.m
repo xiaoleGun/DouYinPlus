@@ -12,6 +12,7 @@
 #import "Services/Media/DYPlusManager.h"
 #import "Core/Utilities/DYPlusUtils.h"
 #import "Core/Runtime/DYPlusRuntime.h"
+#import "Core/UI/DYPlusUIContext.h"
 #import "Services/Preferences/DYPlusSwitchManager.h"
 #import <objc/runtime.h>
 
@@ -21,11 +22,14 @@
     self = [super init];
     if (self) {
         // 基本设置
-        self.frame = [UIScreen mainScreen].bounds;
+        self.frame = DYPlusActiveWindowBounds();
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.5];
         
         // 创建内容视图
-        UIView *contentView = [[UIView alloc] initWithFrame:CGRectMake(50, 200, self.bounds.size.width - 100, 300)];
+        CGFloat contentWidth = MIN(320.0, MAX(220.0, self.bounds.size.width - 100.0));
+        UIView *contentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, contentWidth, 300)];
+        contentView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
         contentView.backgroundColor = [UIColor systemBackgroundColor];
         contentView.layer.cornerRadius = 15;
         contentView.clipsToBounds = YES;
@@ -87,7 +91,14 @@
 }
 
 - (void)show {
-    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
+    if (!window) {
+        return;
+    }
+    self.frame = window.bounds;
+    if (self.subviews.firstObject) {
+        self.subviews.firstObject.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    }
     [window addSubview:self];
     
     self.alpha = 0;

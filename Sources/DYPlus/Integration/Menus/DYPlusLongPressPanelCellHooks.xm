@@ -73,95 +73,203 @@
 }
 %end
 
-// 定义过滤设置的钩子组
-%group DYPlusFilterSetterGroup
-
-%hook HOOK_TARGET_OWNER_CLASS
-
-- (void)setModelsArray:(id)arg1 {
-    // 检查参数是否为数组类型
-    if (![arg1 isKindOfClass:[NSArray class]]) {
-        %orig(arg1);
-        return;
+static BOOL DYPlusShouldFilterCommentLongPressElement(id item) {
+    NSString *className = NSStringFromClass([item class]);
+    if (!className.length) {
+        return NO;
     }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    return ([className isEqualToString:@"AWECommentIMSwiftImpl.CommentLongPressPanelForwardElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressDaily"]) ||
+           ([className isEqualToString:@"AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelCopyElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressCopy"]) ||
+           ([className isEqualToString:@"AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelSaveImageElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressSaveImage"]) ||
+           ([className isEqualToString:@"AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelReportElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressReport"]) ||
+           ([className isEqualToString:@"AWECommentStudioSwiftImpl.CommentLongPressPanelVideoReplyElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressVideoReply"]) ||
+           ([className isEqualToString:@"AWECommentSearchSwiftImpl.CommentLongPressPanelPictureSearchElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressPictureSearch"]) ||
+           ([className isEqualToString:@"AWECommentSearchSwiftImpl.CommentLongPressPanelSearchElement"] &&
+            [defaults boolForKey:@"DYYYHideCommentLongPressSearch"]);
+}
 
-    NSArray *inputArray = (NSArray *)arg1;
+static NSArray *DYPlusFilterCommentLongPressArray(NSArray *inputArray) {
     NSMutableArray *filteredArray = nil;
-
-    // 遍历数组中的每个项目
     for (id item in inputArray) {
-        NSString *className = NSStringFromClass([item class]);
-
-        // 根据类名和用户设置决定是否过滤
-        BOOL shouldFilter = ([className isEqualToString:@"AWECommentIMSwiftImpl.CommentLongPressPanelForwardElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressDaily"]) ||
-
-                    ([className isEqualToString:@"AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelCopyElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressCopy"]) ||
-
-                    ([className isEqualToString:@"AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelSaveImageElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressSaveImage"]) ||
-
-                    ([className isEqualToString:@"AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelReportElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressReport"]) ||
-
-                    ([className isEqualToString:@"AWECommentStudioSwiftImpl.CommentLongPressPanelVideoReplyElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressVideoReply"]) ||
-
-                    ([className isEqualToString:@"AWECommentSearchSwiftImpl.CommentLongPressPanelPictureSearchElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressPictureSearch"]) ||
-
-                    ([className isEqualToString:@"AWECommentSearchSwiftImpl.CommentLongPressPanelSearchElement"] &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressSearch"]);
-
-        // 如果需要过滤，创建过滤后的数组
-        if (shouldFilter) {
+        if (DYPlusShouldFilterCommentLongPressElement(item)) {
             if (!filteredArray) {
                 filteredArray = [NSMutableArray arrayWithCapacity:inputArray.count];
                 for (id keepItem in inputArray) {
-                    if (keepItem == item)
+                    if (keepItem == item) {
                         break;
+                    }
                     [filteredArray addObject:keepItem];
                 }
             }
             continue;
         }
-
-        // 将不需要过滤的项加入到过滤后的数组
         if (filteredArray) {
             [filteredArray addObject:item];
         }
     }
+    return filteredArray ? [filteredArray copy] : inputArray;
+}
 
-    // 如果有过滤操作，使用过滤后的数组，否则使用原始数组
-    if (filteredArray) {
-        %orig([filteredArray copy]);
-    } else {
-        %orig(arg1);
+// 41.3.0+ 评论长按条目列表容器
+@interface AWECommentLongPressPanelItemModel : NSObject
+@end
+
+%hook AWECommentLongPressPanelItemModel
+
+- (void)setElementList:(NSArray *)elementList {
+    if (![elementList isKindOfClass:[NSArray class]]) {
+        %orig(elementList);
+        return;
     }
+    %orig(DYPlusFilterCommentLongPressArray(elementList));
+}
+
+%end
+
+@interface DYPlusCLPForwardElement : NSObject
+- (BOOL)elementShouldShow;
+@end
+%group DYPlusCLPForwardGroup
+%hook DYPlusCLPForwardElement
+- (BOOL)elementShouldShow {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressDaily"]) {
+        return NO;
+    }
+    return %orig;
+}
+%end
+%end
+
+@interface DYPlusCLPCopyElement : NSObject
+- (BOOL)elementShouldShow;
+@end
+%group DYPlusCLPCopyGroup
+%hook DYPlusCLPCopyElement
+- (BOOL)elementShouldShow {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressCopy"]) {
+        return NO;
+    }
+    return %orig;
+}
+%end
+%end
+
+@interface DYPlusCLPReportElement : NSObject
+- (BOOL)elementShouldShow;
+@end
+%group DYPlusCLPReportGroup
+%hook DYPlusCLPReportElement
+- (BOOL)elementShouldShow {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressReport"]) {
+        return NO;
+    }
+    return %orig;
+}
+%end
+%end
+
+@interface DYPlusCLPVideoReplyElement : NSObject
+- (BOOL)elementShouldShow;
+@end
+%group DYPlusCLPVideoReplyGroup
+%hook DYPlusCLPVideoReplyElement
+- (BOOL)elementShouldShow {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressVideoReply"]) {
+        return NO;
+    }
+    return %orig;
+}
+%end
+%end
+
+@interface DYPlusCLPPictureSearchElement : NSObject
+- (BOOL)elementShouldShow;
+@end
+%group DYPlusCLPPictureSearchGroup
+%hook DYPlusCLPPictureSearchElement
+- (BOOL)elementShouldShow {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressPictureSearch"]) {
+        return NO;
+    }
+    return %orig;
+}
+%end
+%end
+
+@interface DYPlusCLPSearchElement : NSObject
+- (BOOL)elementShouldShow;
+@end
+%group DYPlusCLPSearchGroup
+%hook DYPlusCLPSearchElement
+- (BOOL)elementShouldShow {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideCommentLongPressSearch"]) {
+        return NO;
+    }
+    return %orig;
+}
+%end
+%end
+
+// 定义过滤设置的钩子组（兼容旧版 NormalSectionViewModel）
+%group DYPlusFilterSetterGroup
+
+%hook HOOK_TARGET_OWNER_CLASS
+
+- (void)setModelsArray:(id)arg1 {
+    if (![arg1 isKindOfClass:[NSArray class]]) {
+        %orig(arg1);
+        return;
+    }
+    %orig(DYPlusFilterCommentLongPressArray((NSArray *)arg1));
 }
 
 %end
 %end
 
 %ctor {
-    // 初始化本文件的未分组 hook
     %init(_ungrouped);
-    
-    // 检查评论面板类 - 先尝试第一个类名，不存在时再尝试备用类名
+
+    Class forwardClass = objc_getClass("AWECommentIMSwiftImpl.CommentLongPressPanelForwardElement");
+    if (forwardClass && [forwardClass instancesRespondToSelector:@selector(elementShouldShow)]) {
+        %init(DYPlusCLPForwardGroup, DYPlusCLPForwardElement = forwardClass);
+    }
+    Class copyClass = objc_getClass("AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelCopyElement");
+    if (copyClass && [copyClass instancesRespondToSelector:@selector(elementShouldShow)]) {
+        %init(DYPlusCLPCopyGroup, DYPlusCLPCopyElement = copyClass);
+    }
+    Class reportClass = objc_getClass("AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelReportElement");
+    if (reportClass && [reportClass instancesRespondToSelector:@selector(elementShouldShow)]) {
+        %init(DYPlusCLPReportGroup, DYPlusCLPReportElement = reportClass);
+    }
+    Class videoReplyClass = objc_getClass("AWECommentStudioSwiftImpl.CommentLongPressPanelVideoReplyElement");
+    if (videoReplyClass && [videoReplyClass instancesRespondToSelector:@selector(elementShouldShow)]) {
+        %init(DYPlusCLPVideoReplyGroup, DYPlusCLPVideoReplyElement = videoReplyClass);
+    }
+    Class pictureSearchClass = objc_getClass("AWECommentSearchSwiftImpl.CommentLongPressPanelPictureSearchElement");
+    if (pictureSearchClass && [pictureSearchClass instancesRespondToSelector:@selector(elementShouldShow)]) {
+        %init(DYPlusCLPPictureSearchGroup, DYPlusCLPPictureSearchElement = pictureSearchClass);
+    }
+    Class searchClass = objc_getClass("AWECommentSearchSwiftImpl.CommentLongPressPanelSearchElement");
+    if (searchClass && [searchClass instancesRespondToSelector:@selector(elementShouldShow)]) {
+        %init(DYPlusCLPSearchGroup, DYPlusCLPSearchElement = searchClass);
+    }
+
+    // 检查旧版评论面板类 - 先尝试第一个类名，不存在时再尝试备用类名
     Class ownerClass = objc_getClass("AWECommentLongPressPanelSwiftImpl.CommentLongPressPanelNormalSectionViewModel");
     if (!ownerClass) {
-        // 如果第一个类不存在，尝试备用类名
         ownerClass = objc_getClass("AWECommentLongPressPanel.NormalSectionViewModel");
     }
-    
-    // 只在找到可用的类时初始化过滤器组
+
     if (ownerClass) {
         NSLog(@"DYYY: 成功找到评论面板类: %@", NSStringFromClass(ownerClass));
-        // 使用正确的方式初始化
-        %init(DYPlusFilterSetterGroup, HOOK_TARGET_OWNER_CLASS=ownerClass);
-    } else {
-        NSLog(@"DYYY: 未找到任何评论面板类，无法初始化过滤器组");
+        %init(DYPlusFilterSetterGroup, HOOK_TARGET_OWNER_CLASS = ownerClass);
     }
 }
 

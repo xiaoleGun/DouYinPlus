@@ -129,133 +129,141 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 + (void)saveMedia:(NSURL *)mediaURL
         mediaType:(MediaType)mediaType
        completion:(void (^)(void))completion {
-  if (mediaType == MediaTypeAudio) {
+  void (^finish)(void) = ^{
+    if (completion) {
+      completion();
+    }
+  };
+  if (mediaType == MediaTypeAudio || !mediaURL) {
+    finish();
     return;
   }
 
-  [PHPhotoLibrary requestAuthorization:^(PHAuthorizationStatus status) {
-    if (status == PHAuthorizationStatusAuthorized) {
-      // 如果是表情包类型，先检查实际格式
-      if (mediaType == MediaTypeHeic) {
-        // 检测文件的实际格式
-        NSString *actualFormat = [self detectFileFormat:mediaURL];
+  void (^handleAuthStatus)(PHAuthorizationStatus) = ^(PHAuthorizationStatus status) {
+    BOOL authorized = (status == PHAuthorizationStatusAuthorized);
+    if (@available(iOS 14, *)) {
+      authorized = authorized || (status == PHAuthorizationStatusLimited);
+    }
+    if (!authorized) {
+      if (mediaURL.isFileURL) {
+        [[NSFileManager defaultManager] removeItemAtPath:mediaURL.path error:nil];
+      }
+      [self showToast:@"没有相册权限，无法保存"];
+      finish();
+      return;
+    }
 
-        if ([actualFormat isEqualToString:@"webp"]) {
-          // WebP格式处理
-          [self convertWebpToGifSafely:mediaURL
-                            completion:^(NSURL *gifURL, BOOL success) {
-                              if (success && gifURL) {
-                                [self
-                                    saveGifToPhotoLibrary:gifURL
-                                                mediaType:mediaType
-                                               completion:^{
-                                                 // 清理原始文件
-                                                 [[NSFileManager defaultManager]
-                                                     removeItemAtPath:mediaURL
-                                                                          .path
-                                                                error:nil];
-                                                 if (completion) {
-                                                   completion();
-                                                 }
-                                               }];
-                              } else {
-                                [self showToast:@"转换失败"];
-                                // 清理临时文件
-                                [[NSFileManager defaultManager]
-                                    removeItemAtPath:mediaURL.path
-                                               error:nil];
-                                if (completion) {
-                                  completion();
-                                }
-                              }
-                            }];
-        } else if ([actualFormat isEqualToString:@"heic"] ||
-                   [actualFormat isEqualToString:@"heif"]) {
-          // HEIC/HEIF格式处理
-          [self convertHeicToGif:mediaURL
-                      completion:^(NSURL *gifURL, BOOL success) {
-                        if (success && gifURL) {
-                          [self saveGifToPhotoLibrary:gifURL
-                                            mediaType:mediaType
-                                           completion:^{
-                                             // 清理原始文件
-                                             [[NSFileManager defaultManager]
-                                                 removeItemAtPath:mediaURL.path
-                                                            error:nil];
-                                             if (completion) {
-                                               completion();
-                                             }
-                                           }];
-                        } else {
-                          [self showToast:@"转换失败"];
-                          // 清理临时文件
-                          [[NSFileManager defaultManager]
-                              removeItemAtPath:mediaURL.path
-                                         error:nil];
-                          if (completion) {
-                            completion();
-                          }
-                        }
-                      }];
-        } else if ([actualFormat isEqualToString:@"gif"]) {
-          // 已经是GIF格式，直接保存
-          [self saveGifToPhotoLibrary:mediaURL
-                            mediaType:mediaType
-                           completion:completion];
-        } else {
-          // 其他格式，尝试作为普通图像保存
-          [[PHPhotoLibrary sharedPhotoLibrary]
-              performChanges:^{
-                UIImage *image =
-                    [UIImage imageWithContentsOfFile:mediaURL.path];
-                if (image) {
-                  [PHAssetChangeRequest creationRequestForAssetFromImage:image];
-                }
-              }
-              completionHandler:^(BOOL success, NSError *_Nullable error) {
-                if (success) {
-                  if (completion) {
-                    completion();
-                  }
-                } else {
-                  [self showToast:@"保存失败"];
-                }
-                // 不管成功失败都清理临时文件
-                [[NSFileManager defaultManager] removeItemAtPath:mediaURL.path
-                                                           error:nil];
-              }];
-        }
+    // 如果是表情包类型，先检查实际格式
+    if (mediaType == MediaTypeHeic) {
+      // 检测文件的实际格式
+      NSString *actualFormat = [self detectFileFormat:mediaURL];
+
+      if ([actualFormat isEqualToString:@"webp"]) {
+        // WebP格式处理
+        [self convertWebpToGifSafely:mediaURL
+                          completion:^(NSURL *gifURL, BOOL success) {
+                            if (success && gifURL) {
+                              [self
+                                  saveGifToPhotoLibrary:gifURL
+                                              mediaType:mediaType
+                                             completion:^{
+                                               // 清理原始文件
+                                               [[NSFileManager defaultManager]
+                                                   removeItemAtPath:mediaURL.path
+                                                              error:nil];
+                                               finish();
+                                             }];
+                            } else {
+                              [self showToast:@"转换失败"];
+                              // 清理临时文件
+                              [[NSFileManager defaultManager]
+                                  removeItemAtPath:mediaURL.path
+                                             error:nil];
+                              finish();
+                            }
+                          }];
+      } else if ([actualFormat isEqualToString:@"heic"] ||
+                 [actualFormat isEqualToString:@"heif"]) {
+        // HEIC/HEIF格式处理
+        [self convertHeicToGif:mediaURL
+                    completion:^(NSURL *gifURL, BOOL success) {
+                      if (success && gifURL) {
+                        [self saveGifToPhotoLibrary:gifURL
+                                          mediaType:mediaType
+                                         completion:^{
+                                           // 清理原始文件
+                                           [[NSFileManager defaultManager]
+                                               removeItemAtPath:mediaURL.path
+                                                          error:nil];
+                                           finish();
+                                         }];
+                      } else {
+                        [self showToast:@"转换失败"];
+                        // 清理临时文件
+                        [[NSFileManager defaultManager]
+                            removeItemAtPath:mediaURL.path
+                                       error:nil];
+                        finish();
+                      }
+                    }];
+      } else if ([actualFormat isEqualToString:@"gif"]) {
+        // 已经是GIF格式，直接保存
+        [self saveGifToPhotoLibrary:mediaURL
+                          mediaType:mediaType
+                         completion:completion];
       } else {
-        // 非表情包类型的正常保存流程
+        // 其他格式，尝试作为普通图像保存
         [[PHPhotoLibrary sharedPhotoLibrary]
             performChanges:^{
-              if (mediaType == MediaTypeVideo) {
-                [PHAssetChangeRequest
-                    creationRequestForAssetFromVideoAtFileURL:mediaURL];
-              } else {
-                UIImage *image =
-                    [UIImage imageWithContentsOfFile:mediaURL.path];
-                if (image) {
-                  [PHAssetChangeRequest creationRequestForAssetFromImage:image];
-                }
+              UIImage *image =
+                  [UIImage imageWithContentsOfFile:mediaURL.path];
+              if (image) {
+                [PHAssetChangeRequest creationRequestForAssetFromImage:image];
               }
             }
             completionHandler:^(BOOL success, NSError *_Nullable error) {
-              if (success) {
-
-                if (completion) {
-                  completion();
-                }
-              } else {
+              if (!success) {
                 [self showToast:@"保存失败"];
               }
               // 不管成功失败都清理临时文件
               [[NSFileManager defaultManager] removeItemAtPath:mediaURL.path
                                                          error:nil];
+              finish();
             }];
       }
+    } else {
+      // 非表情包类型的正常保存流程
+      [[PHPhotoLibrary sharedPhotoLibrary]
+          performChanges:^{
+            if (mediaType == MediaTypeVideo) {
+              [PHAssetChangeRequest
+                  creationRequestForAssetFromVideoAtFileURL:mediaURL];
+            } else {
+              UIImage *image =
+                  [UIImage imageWithContentsOfFile:mediaURL.path];
+              if (image) {
+                [PHAssetChangeRequest creationRequestForAssetFromImage:image];
+              }
+            }
+          }
+          completionHandler:^(BOOL success, NSError *_Nullable error) {
+            if (!success) {
+              [self showToast:@"保存失败"];
+            }
+            // 不管成功失败都清理临时文件
+            [[NSFileManager defaultManager] removeItemAtPath:mediaURL.path
+                                                       error:nil];
+            finish();
+          }];
     }
-  }];
+  };
+
+  if (@available(iOS 14, *)) {
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly
+                                               handler:handleAuthStatus];
+  } else {
+    [PHPhotoLibrary requestAuthorization:handleAuthStatus];
+  }
 }
 
 // 检测文件格式的方法
@@ -331,6 +339,9 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
       performChanges:^{
         // 获取GIF数据
         NSData *gifData = [NSData dataWithContentsOfURL:gifURL];
+        if (!gifData) {
+          return;
+        }
         // 创建相册资源
         PHAssetCreationRequest *request =
             [PHAssetCreationRequest creationRequestForAsset];
@@ -345,15 +356,14 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
                              options:options];
       }
       completionHandler:^(BOOL success, NSError *_Nullable error) {
-        if (success) {
-          if (completion) {
-            completion();
-          }
-        } else {
+        if (!success) {
           [self showToast:@"保存失败"];
         }
         // 不管成功失败都清理临时文件
         [[NSFileManager defaultManager] removeItemAtPath:gifURL.path error:nil];
+        if (completion) {
+          completion();
+        }
       }];
 }
 
@@ -497,19 +507,27 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 + (void)downloadLivePhoto:(NSURL *)imageURL
                  videoURL:(NSURL *)videoURL
                completion:(void (^)(void))completion {
-  // 获取共享实例，确保FileLinks字典存在
-  DYPlusManager *manager = [DYPlusManager shared];
-  if (!manager.fileLinks) {
-    manager.fileLinks = [NSMutableDictionary dictionary];
+  if (!imageURL || !videoURL) {
+    if (completion) {
+      completion();
+    }
+    return;
   }
 
-  // 为图片和视频URL创建唯一的键
+  // 获取共享实例，确保FileLinks字典存在
+  DYPlusManager *manager = [DYPlusManager shared];
+  NSDictionary *existingPaths = nil;
   NSString *uniqueKey =
-      [NSString stringWithFormat:@"%@_%@", imageURL.absoluteString,
-                                 videoURL.absoluteString];
+      [NSString stringWithFormat:@"%@_%@", imageURL.absoluteString ?: @"",
+                                 videoURL.absoluteString ?: @""];
+  @synchronized(manager) {
+    if (!manager.fileLinks) {
+      manager.fileLinks = [NSMutableDictionary dictionary];
+    }
+    existingPaths = manager.fileLinks[uniqueKey];
+  }
 
   // 检查是否已经存在此下载任务
-  NSDictionary *existingPaths = manager.fileLinks[uniqueKey];
   if (existingPaths) {
     NSString *imagePath = existingPaths[@"image"];
     NSString *videoPath = existingPaths[@"video"];
@@ -517,9 +535,9 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
     // 使用异步检查以避免主线程阻塞
     dispatch_async(
         dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-          BOOL imageExists =
+          BOOL imageExists = imagePath.length > 0 &&
               [[NSFileManager defaultManager] fileExistsAtPath:imagePath];
-          BOOL videoExists =
+          BOOL videoExists = videoPath.length > 0 &&
               [[NSFileManager defaultManager] fileExistsAtPath:videoPath];
 
           dispatch_async(dispatch_get_main_queue(), ^{
@@ -551,6 +569,13 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
                              videoURL:(NSURL *)videoURL
                             uniqueKey:(NSString *)uniqueKey
                            completion:(void (^)(void))completion {
+  if (!imageURL || !videoURL) {
+    if (completion) {
+      completion();
+    }
+    return;
+  }
+
   // 创建临时目录
   NSString *livePhotoPath =
       [[DYPlusPaths tempDir] stringByAppendingPathComponent:@"LivePhoto"];
@@ -574,8 +599,10 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
   // 存储文件路径，以便下次下载相同的URL时可以复用
   DYPlusManager *manager = [DYPlusManager shared];
-  [manager.fileLinks setObject:@{@"image" : imagePath, @"video" : videoPath}
-                        forKey:uniqueKey];
+  @synchronized(manager) {
+    [manager.fileLinks setObject:@{@"image" : imagePath, @"video" : videoPath}
+                          forKey:uniqueKey];
+  }
 
   dispatch_async(dispatch_get_main_queue(), ^{
     // 创建进度视图
@@ -583,112 +610,157 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
     DYPlusToast *progressView = [[DYPlusToast alloc] initWithFrame:screenBounds];
     [progressView show];
 
-    // 优化会话配置
-    NSURLSessionConfiguration *configuration =
-        [NSURLSessionConfiguration defaultSessionConfiguration];
-    configuration.timeoutIntervalForRequest = 60.0; // 增加超时时间
-    configuration.timeoutIntervalForResource = 60.0;
-    configuration.HTTPMaximumConnectionsPerHost = 10; // 增加并发连接数
-    configuration.requestCachePolicy =
-        NSURLRequestReloadIgnoringLocalCacheData; // 强制从网络重新下载
-
-    // 使用共享委托的session以节省资源
-    NSURLSession *session =
-        [NSURLSession sessionWithConfiguration:configuration
-                                      delegate:[DYPlusManager shared]
-                                 delegateQueue:[NSOperationQueue mainQueue]];
-
-    dispatch_group_t group = dispatch_group_create();
-    __block BOOL imageDownloaded = NO;
-    __block BOOL videoDownloaded = NO;
-    __block float imageProgress = 0.0;
-    __block float videoProgress = 0.0;
-
-    // 设置单独的下载观察者ID用于进度跟踪
+    NSString *batchKey = [NSString stringWithFormat:@"livephoto_%@", uniqueID];
     NSString *imageDownloadID =
         [NSString stringWithFormat:@"image_%@", uniqueID];
     NSString *videoDownloadID =
         [NSString stringWithFormat:@"video_%@", uniqueID];
 
-    // 更新合并进度的定时器
-    __block NSTimer *progressTimer = [NSTimer
-        scheduledTimerWithTimeInterval:0.1
-                               repeats:YES
-                                 block:^(NSTimer *_Nonnull timer) {
-                                   float totalProgress =
-                                       (imageProgress + videoProgress) / 2.0;
-                                   [progressView setProgress:totalProgress];
+    NSObject *stateLock = [NSObject new];
+    __block BOOL cancelled = NO;
+    __block BOOL finished = NO;
+    __block BOOL imageDownloaded = NO;
+    __block BOOL videoDownloaded = NO;
+    __block NSURLSessionDownloadTask *imageTask = nil;
+    __block NSURLSessionDownloadTask *videoTask = nil;
+    __block NSTimer *progressTimer = nil;
 
-                                   if (imageDownloaded && videoDownloaded) {
-                                     [timer invalidate]; // 全部完成时停止定时器
-                                   }
-                                 }];
-
-    // 下载图片
-    dispatch_group_enter(group);
-    NSURLRequest *imageRequest = [NSURLRequest requestWithURL:imageURL];
-    NSURLSessionDataTask *imageTask =
-        [session dataTaskWithRequest:imageRequest
-                   completionHandler:^(NSData *_Nullable data,
-                                       NSURLResponse *_Nullable response,
-                                       NSError *_Nullable error) {
-                     if (!error && data) {
-                       // 直接写入文件，避免临时文件移动操作
-                       if ([data writeToFile:imagePath atomically:YES]) {
-                         imageDownloaded = YES;
-                         imageProgress = 1.0;
-                       }
-                     }
-                     dispatch_group_leave(group);
-                   }];
-
-    // 设置图片下载进度观察
-    if ([imageTask respondsToSelector:@selector(taskIdentifier)]) {
+    void (^finishSingle)(BOOL) = ^(BOOL allowSuccessAnim) {
+      @synchronized(stateLock) {
+        if (finished) {
+          return;
+        }
+        finished = YES;
+      }
+      [manager unregisterCancelHandlerForKey:batchKey];
+      [manager unregisterActiveTaskForKey:imageDownloadID];
+      [manager unregisterActiveTaskForKey:videoDownloadID];
       @synchronized(manager) {
-        [[manager taskProgressMap] setObject:@(0.0) forKey:imageDownloadID];
+        [manager.progressViews removeObjectForKey:batchKey];
       }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [progressTimer invalidate];
+        progressTimer = nil;
+        progressView.allowSuccessAnimation = allowSuccessAnim;
+        [progressView dismiss];
+        if (completion) {
+          completion();
+        }
+      });
+    };
 
-      // 使用系统API观察进度 (iOS 11+)
-      if (@available(iOS 11.0, *)) {
-        [imageTask.progress addObserver:manager
-                             forKeyPath:@"fractionCompleted"
-                                options:NSKeyValueObservingOptionNew
-                                context:(__bridge void *)(imageDownloadID)];
+    dispatch_block_t cancelSingle = ^{
+      NSURLSessionDownloadTask *imgToCancel = nil;
+      NSURLSessionDownloadTask *vidToCancel = nil;
+      @synchronized(stateLock) {
+        if (cancelled || finished) {
+          return;
+        }
+        cancelled = YES;
+        imgToCancel = imageTask;
+        vidToCancel = videoTask;
       }
+      [imgToCancel cancel];
+      [vidToCancel cancel];
+      [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
+      [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
+      @synchronized(manager) {
+        [manager.fileLinks removeObjectForKey:uniqueKey];
+      }
+      finishSingle(NO);
+    };
+
+    [manager registerCancelHandler:cancelSingle forKey:batchKey];
+    @synchronized(manager) {
+      [manager.progressViews setObject:progressView forKey:batchKey];
     }
+    progressView.cancelBlock = cancelSingle;
+
+    dispatch_group_t group = dispatch_group_create();
+    NSURLSession *session = manager.fileDownloadSession;
+
+    // 下载图片（流式写入临时文件后再移动，不占内存峰值）
+    dispatch_group_enter(group);
+    NSURLRequest *imageRequest =
+        [NSURLRequest requestWithURL:imageURL
+                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                     timeoutInterval:60.0];
+    imageTask =
+        [session downloadTaskWithRequest:imageRequest
+                       completionHandler:^(NSURL *_Nullable location,
+                                           NSURLResponse *_Nullable response,
+                                           NSError *_Nullable error) {
+                         [manager unregisterActiveTaskForKey:imageDownloadID];
+                         BOOL isCancelled = NO;
+                         @synchronized(stateLock) {
+                           isCancelled = cancelled;
+                         }
+                         NSInteger statusCode = [response isKindOfClass:[NSHTTPURLResponse class]]
+                             ? ((NSHTTPURLResponse *)response).statusCode
+                             : 200;
+                         if (!isCancelled && !error && location && statusCode < 400) {
+                           [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
+                           if ([[NSFileManager defaultManager] moveItemAtPath:location.path toPath:imagePath error:nil]) {
+                             @synchronized(stateLock) {
+                               imageDownloaded = YES;
+                             }
+                           }
+                         }
+                         dispatch_group_leave(group);
+                       }];
+    [manager registerActiveTask:imageTask forKey:imageDownloadID];
 
     // 下载视频
     dispatch_group_enter(group);
-    NSURLRequest *videoRequest = [NSURLRequest requestWithURL:videoURL];
-    NSURLSessionDataTask *videoTask =
-        [session dataTaskWithRequest:videoRequest
-                   completionHandler:^(NSData *_Nullable data,
-                                       NSURLResponse *_Nullable response,
-                                       NSError *_Nullable error) {
-                     if (!error && data) {
-                       // 直接写入文件，避免临时文件移动操作
-                       if ([data writeToFile:videoPath atomically:YES]) {
-                         videoDownloaded = YES;
-                         videoProgress = 1.0;
-                       }
-                     }
-                     dispatch_group_leave(group);
-                   }];
+    NSURLRequest *videoRequest =
+        [NSURLRequest requestWithURL:videoURL
+                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                     timeoutInterval:60.0];
+    videoTask =
+        [session downloadTaskWithRequest:videoRequest
+                       completionHandler:^(NSURL *_Nullable location,
+                                           NSURLResponse *_Nullable response,
+                                           NSError *_Nullable error) {
+                         [manager unregisterActiveTaskForKey:videoDownloadID];
+                         BOOL isCancelled = NO;
+                         @synchronized(stateLock) {
+                           isCancelled = cancelled;
+                         }
+                         NSInteger statusCode = [response isKindOfClass:[NSHTTPURLResponse class]]
+                             ? ((NSHTTPURLResponse *)response).statusCode
+                             : 200;
+                         if (!isCancelled && !error && location && statusCode < 400) {
+                           [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
+                           if ([[NSFileManager defaultManager] moveItemAtPath:location.path toPath:videoPath error:nil]) {
+                             @synchronized(stateLock) {
+                               videoDownloaded = YES;
+                             }
+                           }
+                         }
+                         dispatch_group_leave(group);
+                       }];
+    [manager registerActiveTask:videoTask forKey:videoDownloadID];
 
-    // 设置视频下载进度观察
-    if ([videoTask respondsToSelector:@selector(taskIdentifier)]) {
-      @synchronized(manager) {
-        [[manager taskProgressMap] setObject:@(0.0) forKey:videoDownloadID];
-      }
-
-      // 使用系统API观察进度 (iOS 11+)
-      if (@available(iOS 11.0, *)) {
-        [videoTask.progress addObserver:manager
-                             forKeyPath:@"fractionCompleted"
-                                options:NSKeyValueObservingOptionNew
-                                context:(__bridge void *)(videoDownloadID)];
-      }
-    }
+    __weak DYPlusToast *weakProgressView = progressView;
+    NSURLSessionDownloadTask *weakImgTask = imageTask;
+    NSURLSessionDownloadTask *weakVidTask = videoTask;
+    progressTimer = [NSTimer
+        scheduledTimerWithTimeInterval:0.1
+                               repeats:YES
+                                 block:^(NSTimer *_Nonnull timer) {
+                                   BOOL done = NO;
+                                   float imgP = 0.0f;
+                                   float vidP = 0.0f;
+                                   @synchronized(stateLock) {
+                                     done = cancelled || finished || (imageDownloaded && videoDownloaded);
+                                     imgP = imageDownloaded ? 1.0f : (float)weakImgTask.progress.fractionCompleted;
+                                     vidP = videoDownloaded ? 1.0f : (float)weakVidTask.progress.fractionCompleted;
+                                   }
+                                   [weakProgressView setProgress:(imgP + vidP) * 0.5f];
+                                   if (done) {
+                                     [timer invalidate];
+                                   }
+                                 }];
 
     // 启动下载任务
     [imageTask resume];
@@ -696,19 +768,14 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
     // 当两个下载都完成后，保存实况照片
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-      // 停止进度定时器
-      [progressTimer invalidate];
-
-      // 移除进度观察
-      if (@available(iOS 11.0, *)) {
-        if ([imageTask respondsToSelector:@selector(progress)]) {
-          [imageTask.progress removeObserver:manager
-                                  forKeyPath:@"fractionCompleted"];
-        }
-        if ([videoTask respondsToSelector:@selector(progress)]) {
-          [videoTask.progress removeObserver:manager
-                                  forKeyPath:@"fractionCompleted"];
-        }
+      BOOL wasCancelled = NO;
+      @synchronized(stateLock) {
+        wasCancelled = cancelled;
+      }
+      if (wasCancelled) {
+        [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
+        return;
       }
 
       // 检查文件是否真的存在
@@ -716,10 +783,6 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
           [[NSFileManager defaultManager] fileExistsAtPath:imagePath];
       BOOL videoExists =
           [[NSFileManager defaultManager] fileExistsAtPath:videoPath];
-
-      // 隐藏进度视图
-      progressView.allowSuccessAnimation = (imageExists && videoExists);
-      [progressView dismiss];
 
       if (imageExists && videoExists) {
         @try {
@@ -731,7 +794,9 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
           // 删除失败的文件
           [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
           [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
-          [manager.fileLinks removeObjectForKey:uniqueKey];
+          @synchronized(manager) {
+            [manager.fileLinks removeObjectForKey:uniqueKey];
+          }
           [DYPlusManager showToast:@"保存实况照片失败"];
         }
       } else {
@@ -740,38 +805,26 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
           [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
         if (videoExists)
           [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
-        [manager.fileLinks removeObjectForKey:uniqueKey];
+        @synchronized(manager) {
+          [manager.fileLinks removeObjectForKey:uniqueKey];
+        }
         [DYPlusManager showToast:@"下载实况照片失败"];
       }
 
-      if (completion) {
-        completion();
-      }
+      finishSingle(imageExists && videoExists);
     });
   });
 }
 
-// 需要添加KVO回调方法来处理下载进度
+// 保留 KVO 回调转发兜底
 - (void)observeValueForKeyPath:(NSString *)keyPath
                       ofObject:(id)object
                         change:(NSDictionary<NSKeyValueChangeKey, id> *)change
                        context:(void *)context {
-  if ([keyPath isEqualToString:@"fractionCompleted"] &&
-      [object isKindOfClass:[NSProgress class]]) {
-    NSString *downloadID = (__bridge NSString *)context;
-    if (downloadID) {
-      NSProgress *progress = (NSProgress *)object;
-      float fractionCompleted = progress.fractionCompleted;
-      @synchronized(self) {
-        [self.taskProgressMap setObject:@(fractionCompleted) forKey:downloadID];
-      }
-    }
-  } else {
-    [super observeValueForKeyPath:keyPath
-                         ofObject:object
-                           change:change
-                          context:context];
-  }
+  [super observeValueForKeyPath:keyPath
+                       ofObject:object
+                         change:change
+                        context:context];
 }
 
 + (void)downloadMedia:(NSURL *)url
@@ -831,6 +884,15 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
                          progress:(void (^)(float progress))progressBlock
                        completion:
                            (void (^)(BOOL success, NSURL *fileURL))completion {
+  if (!url) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (completion) {
+        completion(NO, nil);
+      }
+    });
+    return;
+  }
+
   dispatch_async(dispatch_get_main_queue(), ^{
     CGRect screenBounds = [UIScreen mainScreen].bounds;
     DYPlusToast *progressView = [[DYPlusToast alloc] initWithFrame:screenBounds];
@@ -842,25 +904,36 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
       [manager.progressViews setObject:progressView forKey:downloadID];
     }
 
-    [progressView show];
-
     [manager setCompletionBlock:completion forDownloadID:downloadID];
     [manager setMediaType:mediaType forDownloadID:downloadID];
 
-    NSURLSessionConfiguration *configuration =
-        [NSURLSessionConfiguration defaultSessionConfiguration];
-    NSURLSession *session =
-        [NSURLSession sessionWithConfiguration:configuration
-                                      delegate:manager
-                                 delegateQueue:[NSOperationQueue mainQueue]];
-
-    NSURLSessionDownloadTask *downloadTask = [session downloadTaskWithURL:url];
+    NSURLSessionDownloadTask *downloadTask = [manager.downloadSession downloadTaskWithURL:url];
 
     @synchronized(manager) {
       [manager.downloadTasks setObject:downloadTask forKey:downloadID];
       [manager.taskProgressMap setObject:@0.0 forKey:downloadID];
     }
 
+    __weak NSURLSessionDownloadTask *weakTask = downloadTask;
+    progressView.cancelBlock = ^{
+      [manager unregisterCancelHandlerForKey:downloadID];
+      void (^pendingCompletion)(BOOL success, NSURL *fileURL) = nil;
+      @synchronized(manager) {
+        pendingCompletion = manager.completionBlocks[downloadID];
+        [manager.completionBlocks removeObjectForKey:downloadID];
+        [manager.progressViews removeObjectForKey:downloadID];
+        [manager.downloadTasks removeObjectForKey:downloadID];
+        [manager.taskProgressMap removeObjectForKey:downloadID];
+        [manager.mediaTypeMap removeObjectForKey:downloadID];
+      }
+      [weakTask cancel];
+      if (pendingCompletion) {
+        pendingCompletion(NO, nil);
+      }
+    };
+    [manager registerCancelHandler:progressView.cancelBlock forKey:downloadID];
+
+    [progressView show];
     [downloadTask resume];
   });
 }
@@ -883,30 +956,66 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 // 取消所有下载
 + (void)cancelAllDownloads {
   DYPlusManager *manager = [DYPlusManager shared];
-  NSArray *downloadIDs = nil;
-  NSMutableArray *tasksToCancel = [NSMutableArray array];
-  NSMutableArray *progressViewsToDismiss = [NSMutableArray array];
+  NSArray<NSURLSessionTask *> *tasksToCancel = nil;
+  NSArray<DYPlusToast *> *progressViewsToDismiss = nil;
+  NSArray<dispatch_block_t> *handlersToRun = nil;
+  NSArray<void (^)(BOOL, NSURL *)> *singleCompletions = nil;
+  NSMutableArray<dispatch_block_t> *batchCompletions = [NSMutableArray array];
 
   @synchronized(manager) {
-    downloadIDs = [manager.downloadTasks allKeys];
-    for (NSString *downloadID in downloadIDs) {
-      NSURLSessionDownloadTask *task = manager.downloadTasks[downloadID];
-      if (task) {
-        [tasksToCancel addObject:task];
-      }
-      DYPlusToast *progressView = manager.progressViews[downloadID];
-      if (progressView) {
-        [progressViewsToDismiss addObject:progressView];
+    tasksToCancel = [manager.downloadTasks.allValues copy];
+    progressViewsToDismiss = [manager.progressViews.allValues copy];
+    handlersToRun = [manager.cancelHandlers.allValues copy];
+    singleCompletions = [manager.completionBlocks.allValues copy];
+
+    for (NSString *batchID in manager.batchCompletionBlocks.allKeys) {
+      void (^cb)(NSInteger, NSInteger) = manager.batchCompletionBlocks[batchID];
+      NSInteger successCount = [manager.batchSuccessCountMap[batchID] integerValue];
+      NSInteger totalCount = [manager.batchTotalCountMap[batchID] integerValue];
+      if (cb) {
+        [batchCompletions addObject:^{
+          cb(successCount, totalCount);
+        }];
       }
     }
+
+    [manager.downloadTasks removeAllObjects];
+    [manager.progressViews removeAllObjects];
+    [manager.cancelHandlers removeAllObjects];
+    [manager.completionBlocks removeAllObjects];
+    [manager.taskProgressMap removeAllObjects];
+    [manager.mediaTypeMap removeAllObjects];
+    [manager.downloadToBatchMap removeAllObjects];
+    [manager.batchCompletedCountMap removeAllObjects];
+    [manager.batchSuccessCountMap removeAllObjects];
+    [manager.batchTotalCountMap removeAllObjects];
+    [manager.batchProgressBlocks removeAllObjects];
+    [manager.batchCompletionBlocks removeAllObjects];
   }
 
-  for (NSURLSessionDownloadTask *task in tasksToCancel) {
+  for (NSURLSessionTask *task in tasksToCancel) {
     [task cancel];
   }
 
+  for (dispatch_block_t handler in handlersToRun) {
+    handler();
+  }
+
   for (DYPlusToast *progressView in progressViewsToDismiss) {
+    progressView.isCancelled = YES;
+    progressView.cancelBlock = nil;
     [progressView dismiss];
+  }
+
+  if (singleCompletions.count > 0 || batchCompletions.count > 0) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      for (void (^cb)(BOOL, NSURL *) in singleCompletions) {
+        cb(NO, nil);
+      }
+      for (dispatch_block_t batchCB in batchCompletions) {
+        batchCB();
+      }
+    });
   }
 
   NSString *livePhotoPath = [[DYPlusPaths tempDir] stringByAppendingPathComponent:@"LivePhotoBatch"];
@@ -926,11 +1035,6 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
     if (error) {
       NSLog(@"清理LivePhoto临时目录失败: %@", error.localizedDescription);
     }
-  }
-
-  @synchronized(manager) {
-    [manager.downloadTasks removeAllObjects];
-    [manager.progressViews removeAllObjects];
   }
 }
 
@@ -959,6 +1063,7 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
     return;
   }
 
+  NSArray *urlsCopy = [imageURLs copy];
   dispatch_async(dispatch_get_main_queue(), ^{
     CGRect screenBounds = [UIScreen mainScreen].bounds;
     DYPlusToast *progressView = [[DYPlusToast alloc] initWithFrame:screenBounds];
@@ -971,27 +1076,58 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
     [progressView show];
 
-    __block NSInteger successCount = 0;
-    NSInteger totalCount = imageURLs.count;
-
-    if ([progressView respondsToSelector:@selector(setCancelBlock:)]) {
-      [progressView performSelector:@selector(setCancelBlock:) withObject:^{
-        progressView.isCancelled = YES;
-        [progressView dismiss];
-        [self cancelAllDownloads];
-        if (completion) {
-          completion(successCount, totalCount);
-        }
-      }];
-    }
-
+    NSInteger totalCount = urlsCopy.count;
     [manager setBatchInfo:batchID
                totalCount:totalCount
             progressBlock:progressBlock
           completionBlock:completion];
 
-    for (NSString *urlString in imageURLs) {
-      NSURL *url = [NSURL URLWithString:urlString];
+    dispatch_block_t cancelBatch = ^{
+      [manager unregisterCancelHandlerForKey:batchID];
+      NSMutableArray<NSURLSessionTask *> *tasksToCancel = [NSMutableArray array];
+      void (^completionBlock)(NSInteger, NSInteger) = nil;
+      NSInteger currentSuccess = 0;
+
+      @synchronized(manager) {
+        NSArray *downloadIDs = [manager.downloadToBatchMap allKeysForObject:batchID];
+        for (NSString *downloadID in downloadIDs) {
+          NSURLSessionTask *task = manager.downloadTasks[downloadID];
+          if (task) {
+            [tasksToCancel addObject:task];
+          }
+          [manager.downloadTasks removeObjectForKey:downloadID];
+          [manager.taskProgressMap removeObjectForKey:downloadID];
+          [manager.mediaTypeMap removeObjectForKey:downloadID];
+          [manager.downloadToBatchMap removeObjectForKey:downloadID];
+        }
+        currentSuccess = [manager.batchSuccessCountMap[batchID] integerValue];
+        completionBlock = manager.batchCompletionBlocks[batchID];
+        [manager.progressViews removeObjectForKey:batchID];
+        [manager.batchCompletedCountMap removeObjectForKey:batchID];
+        [manager.batchSuccessCountMap removeObjectForKey:batchID];
+        [manager.batchTotalCountMap removeObjectForKey:batchID];
+        [manager.batchProgressBlocks removeObjectForKey:batchID];
+        [manager.batchCompletionBlocks removeObjectForKey:batchID];
+      }
+
+      for (NSURLSessionTask *task in tasksToCancel) {
+        [task cancel];
+      }
+      progressView.isCancelled = YES;
+      [progressView dismiss];
+      if (completionBlock) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          completionBlock(currentSuccess, totalCount);
+        });
+      }
+    };
+
+    [manager registerCancelHandler:cancelBatch forKey:batchID];
+    progressView.cancelBlock = cancelBatch;
+
+    for (id urlObj in urlsCopy) {
+      NSString *urlString = [urlObj isKindOfClass:[NSString class]] ? urlObj : nil;
+      NSURL *url = urlString.length > 0 ? [NSURL URLWithString:urlString] : nil;
       if (!url) {
         [manager incrementCompletedAndUpdateProgressForBatch:batchID
                                                      success:NO];
@@ -999,22 +1135,23 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
       }
 
       NSString *downloadID = [NSUUID UUID].UUIDString;
-      [manager associateDownload:downloadID withBatchID:batchID];
-      NSURLSessionConfiguration *configuration =
-          [NSURLSessionConfiguration defaultSessionConfiguration];
-      NSURLSession *session =
-          [NSURLSession sessionWithConfiguration:configuration
-                                        delegate:manager
-                                   delegateQueue:[NSOperationQueue mainQueue]];
-
       NSURLSessionDownloadTask *downloadTask =
-          [session downloadTaskWithURL:url];
+          [manager.downloadSession downloadTaskWithURL:url];
 
+      BOOL batchActive = NO;
       @synchronized(manager) {
-        [manager.downloadTasks setObject:downloadTask forKey:downloadID];
-        [manager.taskProgressMap setObject:@0.0 forKey:downloadID];
+        batchActive = (manager.batchTotalCountMap[batchID] != nil);
+        if (batchActive) {
+          [manager.downloadToBatchMap setObject:batchID forKey:downloadID];
+          [manager.downloadTasks setObject:downloadTask forKey:downloadID];
+          [manager.taskProgressMap setObject:@0.0 forKey:downloadID];
+          [manager.mediaTypeMap setObject:@(MediaTypeImage) forKey:downloadID];
+        }
       }
-      [manager setMediaType:MediaTypeImage forDownloadID:downloadID];
+      if (!batchActive) {
+        [downloadTask cancel];
+        break;
+      }
       [downloadTask resume];
     }
   });
@@ -1053,62 +1190,77 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 // 批量下载完成计数并更新进度
 - (void)incrementCompletedAndUpdateProgressForBatch:(NSString *)batchID
                                             success:(BOOL)success {
+  DYPlusToast *progressView = nil;
+  void (^progressBlock)(NSInteger current, NSInteger total) = nil;
+  void (^completionBlock)(NSInteger successCount, NSInteger totalCount) = nil;
+  NSInteger completedCount = 0;
+  NSInteger totalCount = 0;
+  NSInteger successCount = 0;
+  BOOL isDone = NO;
+
   @synchronized(self) {
+    NSNumber *totalCountNum = self.batchTotalCountMap[batchID];
+    if (!totalCountNum) {
+      // 批次已被取消或完成，禁止重复回调或重复 dispatch_group_leave
+      return;
+    }
+
     NSNumber *completedCountNum = self.batchCompletedCountMap[batchID];
-    NSInteger completedCount =
+    completedCount =
         completedCountNum ? [completedCountNum integerValue] + 1 : 1;
     [self.batchCompletedCountMap setObject:@(completedCount) forKey:batchID];
 
     if (success) {
       NSNumber *successCountNum = self.batchSuccessCountMap[batchID];
-      NSInteger successCount =
+      successCount =
           successCountNum ? [successCountNum integerValue] + 1 : 1;
       [self.batchSuccessCountMap setObject:@(successCount) forKey:batchID];
+    } else {
+      successCount = [self.batchSuccessCountMap[batchID] integerValue];
     }
 
-    NSNumber *totalCountNum = self.batchTotalCountMap[batchID];
-    NSInteger totalCount = totalCountNum ? [totalCountNum integerValue] : 0;
-
-    DYPlusToast *progressView = self.progressViews[batchID];
-    if (progressView) {
-      float progress = totalCount > 0 ? (float)completedCount / totalCount : 0;
-      [progressView setProgress:progress];
-    }
-
-    void (^progressBlock)(NSInteger current, NSInteger total) =
-        self.batchProgressBlocks[batchID];
-    if (progressBlock) {
-      progressBlock(completedCount, totalCount);
-    }
+    totalCount = [totalCountNum integerValue];
+    progressView = self.progressViews[batchID];
+    progressBlock = self.batchProgressBlocks[batchID];
 
     if (completedCount >= totalCount) {
-      NSInteger successCount =
-          [self.batchSuccessCountMap[batchID] integerValue];
+      isDone = YES;
+      completionBlock = self.batchCompletionBlocks[batchID];
 
-      void (^completionBlock)(NSInteger successCount, NSInteger totalCount) =
-          self.batchCompletionBlocks[batchID];
-      if (completionBlock) {
-        completionBlock(successCount, totalCount);
-      }
-
-      progressView.allowSuccessAnimation = (successCount > 0);
-      [progressView dismiss];
+      [self.cancelHandlers removeObjectForKey:batchID];
       [self.progressViews removeObjectForKey:batchID];
-
-      // 清理批量下载相关信息
       [self.batchCompletedCountMap removeObjectForKey:batchID];
       [self.batchSuccessCountMap removeObjectForKey:batchID];
       [self.batchTotalCountMap removeObjectForKey:batchID];
       [self.batchProgressBlocks removeObjectForKey:batchID];
       [self.batchCompletionBlocks removeObjectForKey:batchID];
 
-      // 移除关联的下载ID
       NSArray *downloadIDs = [self.downloadToBatchMap allKeysForObject:batchID];
       for (NSString *downloadID in downloadIDs) {
         [self.downloadToBatchMap removeObjectForKey:downloadID];
       }
     }
   }
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (progressView && !progressView.isCancelled) {
+      float progress = totalCount > 0 ? (float)completedCount / totalCount : 0;
+      [progressView setProgress:progress];
+    }
+
+    if (progressBlock) {
+      progressBlock(completedCount, totalCount);
+    }
+
+    if (isDone) {
+      progressView.allowSuccessAnimation = (successCount > 0);
+      progressView.cancelBlock = nil;
+      [progressView dismiss];
+      if (completionBlock) {
+        completionBlock(successCount, totalCount);
+      }
+    }
+  });
 }
 
 // 保存完成回调
@@ -1146,7 +1298,7 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
     @synchronized(self) {
       for (NSString *key in self.downloadTasks.allKeys) {
-        NSURLSessionDownloadTask *task = self.downloadTasks[key];
+        NSURLSessionTask *task = self.downloadTasks[key];
         if (task == downloadTask) {
           downloadIDForTask = key;
           break;
@@ -1183,7 +1335,7 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
   @synchronized(self) {
     for (NSString *key in self.downloadTasks.allKeys) {
-      NSURLSessionDownloadTask *task = self.downloadTasks[key];
+      NSURLSessionTask *task = self.downloadTasks[key];
       if (task == downloadTask) {
         downloadIDForTask = key;
         break;
@@ -1200,6 +1352,13 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
     NSNumber *mediaTypeNumber = self.mediaTypeMap[downloadIDForTask];
     if (mediaTypeNumber) {
       mediaType = (MediaType)[mediaTypeNumber integerValue];
+    }
+
+    if (isBatchDownload) {
+      [self.downloadTasks removeObjectForKey:downloadIDForTask];
+      [self.taskProgressMap removeObjectForKey:downloadIDForTask];
+      [self.mediaTypeMap removeObjectForKey:downloadIDForTask];
+      [self.downloadToBatchMap removeObjectForKey:downloadIDForTask];
     }
   }
 
@@ -1236,26 +1395,18 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
       [[DYPlusManager shared] incrementCompletedAndUpdateProgressForBatch:batchID
                                                                 success:NO];
     }
-
-    @synchronized(self) {
-      [self.downloadTasks removeObjectForKey:downloadIDForTask];
-      [self.taskProgressMap removeObjectForKey:downloadIDForTask];
-      [self.mediaTypeMap removeObjectForKey:downloadIDForTask];
-    }
   } else {
-    void (^completionBlock)(BOOL success, NSURL *fileURL) = nil;
-    @synchronized(self) {
-      completionBlock = self.completionBlocks[downloadIDForTask];
-    }
-
     dispatch_async(dispatch_get_main_queue(), ^{
       DYPlusToast *progressView = nil;
       BOOL wasCancelled = NO;
+      void (^completionBlock)(BOOL success, NSURL *fileURL) = nil;
 
       @synchronized(self) {
         progressView = self.progressViews[downloadIDForTask];
         wasCancelled = progressView.isCancelled;
+        completionBlock = self.completionBlocks[downloadIDForTask];
 
+        [self.cancelHandlers removeObjectForKey:downloadIDForTask];
         [self.progressViews removeObjectForKey:downloadIDForTask];
         [self.downloadTasks removeObjectForKey:downloadIDForTask];
         [self.taskProgressMap removeObjectForKey:downloadIDForTask];
@@ -1264,9 +1415,16 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
       }
 
       progressView.allowSuccessAnimation = !moveError;
+      progressView.cancelBlock = nil;
       [progressView dismiss];
 
       if (wasCancelled) {
+        if (!moveError) {
+          [[NSFileManager defaultManager] removeItemAtURL:destinationURL error:nil];
+        }
+        if (completionBlock) {
+          completionBlock(NO, nil);
+        }
         return;
       }
 
@@ -1309,30 +1467,28 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
     batchID = self.downloadToBatchMap[downloadIDForTask];
     isBatchDownload = (batchID != nil);
-  }
 
-  if (isBatchDownload) {
-    [[DYPlusManager shared] incrementCompletedAndUpdateProgressForBatch:batchID
-                                                              success:NO];
-
-    @synchronized(self) {
+    if (isBatchDownload) {
       [self.downloadTasks removeObjectForKey:downloadIDForTask];
       [self.taskProgressMap removeObjectForKey:downloadIDForTask];
       [self.mediaTypeMap removeObjectForKey:downloadIDForTask];
       [self.downloadToBatchMap removeObjectForKey:downloadIDForTask];
     }
-  } else {
-    void (^completionBlock)(BOOL success, NSURL *fileURL) = nil;
-    @synchronized(self) {
-      completionBlock = self.completionBlocks[downloadIDForTask];
-    }
+  }
 
+  if (isBatchDownload) {
+    [[DYPlusManager shared] incrementCompletedAndUpdateProgressForBatch:batchID
+                                                              success:NO];
+  } else {
     dispatch_async(dispatch_get_main_queue(), ^{
       DYPlusToast *progressView = nil;
+      void (^completionBlock)(BOOL success, NSURL *fileURL) = nil;
 
       @synchronized(self) {
         progressView = self.progressViews[downloadIDForTask];
+        completionBlock = self.completionBlocks[downloadIDForTask];
 
+        [self.cancelHandlers removeObjectForKey:downloadIDForTask];
         [self.progressViews removeObjectForKey:downloadIDForTask];
         [self.downloadTasks removeObjectForKey:downloadIDForTask];
         [self.taskProgressMap removeObjectForKey:downloadIDForTask];
@@ -1340,6 +1496,7 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         [self.mediaTypeMap removeObjectForKey:downloadIDForTask];
       }
 
+      progressView.cancelBlock = nil;
       [progressView dismiss];
 
       if (error.code != NSURLErrorCancelled) {
@@ -1358,7 +1515,7 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
              videoUrl:(NSString *)videoSourcePath {
   // 首先检查iOS版本
   if (@available(iOS 15.0, *)) {
-    // iOS 15及更高版本使用原有的实现
+    // iOS 15及更高版本使用本地变量无共享状态的实现
     NSURL *photoURL = [NSURL fileURLWithPath:imageSourcePath];
     NSURL *videoURL = [NSURL fileURLWithPath:videoSourcePath];
     BOOL available = [PHAssetCreationRequest supportsAssetResourceTypes:@[
@@ -1367,52 +1524,84 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
     if (!available) {
       return;
     }
-    [PHPhotoLibrary requestAuthorization:^(PHAuthorizationStatus status) {
-      if (status != PHAuthorizationStatusAuthorized) {
+    void (^handleAuth)(PHAuthorizationStatus) = ^(PHAuthorizationStatus status) {
+      BOOL authorized = (status == PHAuthorizationStatusAuthorized) ||
+                        (status == PHAuthorizationStatusLimited);
+      if (!authorized) {
+        [[NSFileManager defaultManager] removeItemAtPath:imageSourcePath error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:videoSourcePath error:nil];
+        [DYPlusManager showToast:@"没有相册权限，无法保存实况照片"];
         return;
       }
       NSString *identifier = [NSUUID UUID].UUIDString;
-      [self useAssetWriter:photoURL
-                     video:videoURL
-                identifier:identifier
-                  complete:^(BOOL success, NSString *photoFile,
-                             NSString *videoFile, NSError *error) {
-                    NSURL *photo = [NSURL fileURLWithPath:photoFile];
-                    NSURL *video = [NSURL fileURLWithPath:videoFile];
-                    [[PHPhotoLibrary sharedPhotoLibrary]
-                        performChanges:^{
-                          PHAssetCreationRequest *request =
-                              [PHAssetCreationRequest creationRequestForAsset];
-                          [request addResourceWithType:PHAssetResourceTypePhoto
-                                               fileURL:photo
-                                               options:nil];
-                          [request
-                              addResourceWithType:PHAssetResourceTypePairedVideo
-                                          fileURL:video
-                                          options:nil];
-                        }
-                        completionHandler:^(BOOL success,
-                                            NSError *_Nullable error) {
-                          dispatch_async(dispatch_get_main_queue(), ^{
-                            if (success) {
-                              // 删除临时文件
-                              [[NSFileManager defaultManager]
-                                  removeItemAtPath:imageSourcePath
-                                             error:nil];
-                              [[NSFileManager defaultManager]
-                                  removeItemAtPath:videoSourcePath
-                                             error:nil];
-                              [[NSFileManager defaultManager]
-                                  removeItemAtPath:photoFile
-                                             error:nil];
-                              [[NSFileManager defaultManager]
-                                  removeItemAtPath:videoFile
-                                             error:nil];
-                            }
-                          });
-                        }];
-                  }];
-    }];
+      NSString *photoFile = [self filePathFromTmp:[NSString stringWithFormat:@"live_photo_%@.jpg", identifier]];
+      NSString *videoFile = [self filePathFromTmp:[NSString stringWithFormat:@"live_video_%@.mov", identifier]];
+      if (![self addMetadataToPhoto:photoURL outputFile:photoFile identifier:identifier]) {
+        [[NSFileManager defaultManager] removeItemAtPath:imageSourcePath error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:videoSourcePath error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:photoFile error:nil];
+        [DYPlusManager showToast:@"保存实况照片失败"];
+        return;
+      }
+
+      AVAssetReader *localReader = nil;
+      AVAssetWriter *localWriter = nil;
+      dispatch_queue_t localQueue = dispatch_queue_create("com.dyplus.livephoto.single", DISPATCH_QUEUE_SERIAL);
+      dispatch_group_t localGroup = dispatch_group_create();
+      [self addMetadataToVideoWithLocalVars:videoURL
+                                  photoFile:photoFile
+                                 outputFile:videoFile
+                                 identifier:identifier
+                                     reader:&localReader
+                                     writer:&localWriter
+                                      queue:localQueue
+                                      group:localGroup
+                                   complete:^(BOOL success, NSString *outPhotoFile,
+                                              NSString *outVideoFile, NSError *error) {
+                                     if (!success || !outPhotoFile || !outVideoFile) {
+                                       [[NSFileManager defaultManager] removeItemAtPath:imageSourcePath error:nil];
+                                       [[NSFileManager defaultManager] removeItemAtPath:videoSourcePath error:nil];
+                                       if (photoFile) [[NSFileManager defaultManager] removeItemAtPath:photoFile error:nil];
+                                       if (videoFile) [[NSFileManager defaultManager] removeItemAtPath:videoFile error:nil];
+                                       [DYPlusManager showToast:@"保存实况照片失败"];
+                                       return;
+                                     }
+                                     NSURL *photo = [NSURL fileURLWithPath:outPhotoFile];
+                                     NSURL *video = [NSURL fileURLWithPath:outVideoFile];
+                                     [[PHPhotoLibrary sharedPhotoLibrary]
+                                         performChanges:^{
+                                           PHAssetCreationRequest *request =
+                                               [PHAssetCreationRequest creationRequestForAsset];
+                                           [request addResourceWithType:PHAssetResourceTypePhoto
+                                                                fileURL:photo
+                                                                options:nil];
+                                           [request
+                                               addResourceWithType:PHAssetResourceTypePairedVideo
+                                                           fileURL:video
+                                                           options:nil];
+                                         }
+                                         completionHandler:^(BOOL saved,
+                                                             NSError *_Nullable saveError) {
+                                           [[NSFileManager defaultManager]
+                                               removeItemAtPath:imageSourcePath
+                                                          error:nil];
+                                           [[NSFileManager defaultManager]
+                                               removeItemAtPath:videoSourcePath
+                                                          error:nil];
+                                           [[NSFileManager defaultManager]
+                                               removeItemAtPath:outPhotoFile
+                                                          error:nil];
+                                           [[NSFileManager defaultManager]
+                                               removeItemAtPath:outVideoFile
+                                                          error:nil];
+                                           if (!saved) {
+                                             [DYPlusManager showToast:@"保存实况照片失败"];
+                                           }
+                                         }];
+                                   }];
+    };
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly
+                                               handler:handleAuth];
   } else {
     dispatch_async(dispatch_get_main_queue(), ^{
       [DYPlusManager
@@ -1421,170 +1610,36 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
   }
 }
 
-- (void)useAssetWriter:(NSURL *)photoURL
-                 video:(NSURL *)videoURL
-            identifier:(NSString *)identifier
-              complete:(void (^)(BOOL success, NSString *photoFile,
-                                 NSString *videoFile, NSError *error))complete {
-  NSString *photoName = [photoURL lastPathComponent];
-  NSString *photoFile = [self filePathFromTmp:photoName];
-  [self addMetadataToPhoto:photoURL outputFile:photoFile identifier:identifier];
-  NSString *videoName = [videoURL lastPathComponent];
-  NSString *videoFile = [self filePathFromTmp:videoName];
-  [self addMetadataToVideo:videoURL outputFile:videoFile identifier:identifier];
-  if (!DYPlusManager.shared->group)
-    return;
-  dispatch_group_notify(DYPlusManager.shared->group, dispatch_get_main_queue(), ^{
-    [self finishWritingTracksWithPhoto:photoFile
-                                 video:videoFile
-                              complete:complete];
-  });
-}
-- (void)finishWritingTracksWithPhoto:(NSString *)photoFile
-                               video:(NSString *)videoFile
-                            complete:(void (^)(BOOL success,
-                                               NSString *photoFile,
-                                               NSString *videoFile,
-                                               NSError *error))complete {
-  [DYPlusManager.shared->reader cancelReading];
-  [DYPlusManager.shared->writer finishWritingWithCompletionHandler:^{
-    if (complete)
-      complete(YES, photoFile, videoFile, nil);
-  }];
-}
-- (void)addMetadataToPhoto:(NSURL *)photoURL
+- (BOOL)addMetadataToPhoto:(NSURL *)photoURL
                 outputFile:(NSString *)outputFile
                 identifier:(NSString *)identifier {
-  NSMutableData *data = [NSData dataWithContentsOfURL:photoURL].mutableCopy;
-  UIImage *image = [UIImage imageWithData:data];
+  if (!photoURL || outputFile.length == 0 || identifier.length == 0) {
+    return NO;
+  }
+  UIImage *image = [UIImage imageWithContentsOfFile:photoURL.path];
   CGImageRef imageRef = image.CGImage;
+  if (!imageRef) {
+    return NO;
+  }
   NSDictionary *imageMetadata = @{
     (NSString *)kCGImagePropertyMakerAppleDictionary : @{@"17" : identifier}
   };
+  // 使用全新 NSMutableData，避免在源图片字节后追加导致文件损坏；并确保 CFRelease(dest)。
+  NSMutableData *outData = [NSMutableData data];
   CGImageDestinationRef dest = CGImageDestinationCreateWithData(
-      (CFMutableDataRef)data, kUTTypeJPEG, 1, nil);
-  CGImageDestinationAddImage(dest, imageRef, (CFDictionaryRef)imageMetadata);
-  CGImageDestinationFinalize(dest);
-  [data writeToFile:outputFile atomically:YES];
+      (__bridge CFMutableDataRef)outData, kUTTypeJPEG, 1, NULL);
+  if (!dest) {
+    return NO;
+  }
+  CGImageDestinationAddImage(dest, imageRef, (__bridge CFDictionaryRef)imageMetadata);
+  BOOL finalized = CGImageDestinationFinalize(dest);
+  CFRelease(dest);
+  if (!finalized || outData.length == 0) {
+    return NO;
+  }
+  return [outData writeToFile:outputFile atomically:YES];
 }
 
-- (void)addMetadataToVideo:(NSURL *)videoURL
-                outputFile:(NSString *)outputFile
-                identifier:(NSString *)identifier {
-  NSError *error = nil;
-  AVAsset *videoAsset = [AVAsset assetWithURL:videoURL];
-  AVAssetReader *assetReader = [AVAssetReader assetReaderWithAsset:videoAsset
-                                                             error:&error];
-  if (error) {
-    return;
-  }
-  NSMutableArray<AVMetadataItem *> *metadata = videoAsset.metadata.mutableCopy;
-  AVMetadataItem *item = [self createContentIdentifierMetadataItem:identifier];
-  [metadata addObject:item];
-  NSURL *videoFileURL = [NSURL fileURLWithPath:outputFile];
-  [self deleteFile:outputFile];
-  AVAssetWriter *assetWriter =
-      [AVAssetWriter assetWriterWithURL:videoFileURL
-                               fileType:AVFileTypeQuickTimeMovie
-                                  error:&error];
-  if (error) {
-    return;
-  }
-  [assetWriter setMetadata:metadata];
-  NSArray<AVAssetTrack *> *tracks = [videoAsset tracks];
-  for (AVAssetTrack *track in tracks) {
-    NSDictionary *readerOutputSettings = nil;
-    NSDictionary *writerOuputSettings = nil;
-    if ([track.mediaType isEqualToString:AVMediaTypeAudio]) {
-      readerOutputSettings = @{AVFormatIDKey : @(kAudioFormatLinearPCM)};
-      writerOuputSettings = @{
-        AVFormatIDKey : @(kAudioFormatMPEG4AAC),
-        AVSampleRateKey : @(44100),
-        AVNumberOfChannelsKey : @(2),
-        AVEncoderBitRateKey : @(128000)
-      };
-    }
-    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput
-        assetReaderTrackOutputWithTrack:track
-                         outputSettings:readerOutputSettings];
-    AVAssetWriterInput *input =
-        [AVAssetWriterInput assetWriterInputWithMediaType:track.mediaType
-                                           outputSettings:writerOuputSettings];
-    if ([assetReader canAddOutput:output] && [assetWriter canAddInput:input]) {
-      [assetReader addOutput:output];
-      [assetWriter addInput:input];
-    }
-  }
-  AVAssetWriterInput *input = [self createStillImageTimeAssetWriterInput];
-  AVAssetWriterInputMetadataAdaptor *adaptor =
-      [AVAssetWriterInputMetadataAdaptor
-          assetWriterInputMetadataAdaptorWithAssetWriterInput:input];
-  if ([assetWriter canAddInput:input]) {
-    [assetWriter addInput:input];
-  }
-  [assetWriter startWriting];
-  [assetWriter startSessionAtSourceTime:kCMTimeZero];
-  [assetReader startReading];
-  AVMetadataItem *timedItem = [self createStillImageTimeMetadataItem];
-  CMTimeRange timedRange = CMTimeRangeMake(kCMTimeZero, CMTimeMake(1, 100));
-  AVTimedMetadataGroup *timedMetadataGroup =
-      [[AVTimedMetadataGroup alloc] initWithItems:@[ timedItem ]
-                                        timeRange:timedRange];
-  [adaptor appendTimedMetadataGroup:timedMetadataGroup];
-  DYPlusManager.shared->reader = assetReader;
-  DYPlusManager.shared->writer = assetWriter;
-  DYPlusManager.shared->queue =
-      dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
-  DYPlusManager.shared->group = dispatch_group_create();
-  for (NSInteger i = 0; i < assetReader.outputs.count; ++i) {
-    dispatch_group_enter(DYPlusManager.shared->group);
-    [self writeTrack:i];
-  }
-}
-
-- (void)writeTrack:(NSInteger)trackIndex {
-  AVAssetReaderOutput *output = DYPlusManager.shared->reader.outputs[trackIndex];
-  AVAssetWriterInput *input = DYPlusManager.shared->writer.inputs[trackIndex];
-
-  [input
-      requestMediaDataWhenReadyOnQueue:DYPlusManager.shared->queue
-                            usingBlock:^{
-                              while (input.readyForMoreMediaData) {
-                                AVAssetReaderStatus status =
-                                    DYPlusManager.shared->reader.status;
-                                CMSampleBufferRef buffer = NULL;
-                                if ((status == AVAssetReaderStatusReading) &&
-                                    (buffer = [output copyNextSampleBuffer])) {
-                                  BOOL success =
-                                      [input appendSampleBuffer:buffer];
-                                  CFRelease(buffer);
-                                  if (!success) {
-
-                                    [input markAsFinished];
-                                    dispatch_group_leave(
-                                        DYPlusManager.shared->group);
-                                    return;
-                                  }
-                                } else {
-                                  if (status == AVAssetReaderStatusReading) {
-
-                                  } else if (status ==
-                                             AVAssetReaderStatusCompleted) {
-
-                                  } else if (status ==
-                                             AVAssetReaderStatusCancelled) {
-
-                                  } else if (status ==
-                                             AVAssetReaderStatusFailed) {
-                                  }
-                                  [input markAsFinished];
-                                  dispatch_group_leave(
-                                      DYPlusManager.shared->group);
-                                  return;
-                                }
-                              }
-                            }];
-}
 - (AVMetadataItem *)createContentIdentifierMetadataItem:(NSString *)identifier {
   AVMutableMetadataItem *item = [AVMutableMetadataItem metadataItem];
   item.keySpace = AVMetadataKeySpaceQuickTimeMetadata;
@@ -1602,13 +1657,20 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         (NSString *)kCMMetadataBaseDataType_SInt8
   } ];
   CMFormatDescriptionRef desc = NULL;
-  CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
+  OSStatus status = CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
       kCFAllocatorDefault, kCMMetadataFormatType_Boxed,
       (__bridge CFArrayRef)spec, &desc);
+  if (status != noErr || !desc) {
+    if (desc) {
+      CFRelease(desc);
+    }
+    return nil;
+  }
   AVAssetWriterInput *input =
       [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeMetadata
                                          outputSettings:nil
                                        sourceFormatHint:desc];
+  CFRelease(desc);
   return input;
 }
 
@@ -1654,6 +1716,8 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         return;
     }
 
+    NSInteger totalCount = livePhotos.count;
+
     // 检查iOS版本是否支持实况照片
     BOOL supportsLivePhoto = NO;
     if (@available(iOS 15.0, *)) {
@@ -1664,11 +1728,13 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self showToast:@"当前iOS版本不支持实况照片"];
             if (completion) {
-                completion(0, livePhotos.count);
+                completion(0, totalCount);
             }
         });
         return;
     }
+
+    NSArray<NSDictionary *> *livePhotosCopy = [livePhotos copy];
 
     // 创建进度显示UI
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1676,289 +1742,443 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         DYPlusToast *progressView = [[DYPlusToast alloc] initWithFrame:screenBounds];
         [progressView show];
 
-        if ([progressView respondsToSelector:@selector(setCancelBlock:)]) {
-            [progressView performSelector:@selector(setCancelBlock:) withObject:^{
-          progressView.isCancelled = YES;
-          [progressView dismiss];
-          [self cancelAllDownloads];
-          if (completion) {
-              completion(0, livePhotos.count);
-          }
-            }];
-        }
-
-        NSMutableArray<NSDictionary *> *downloadedFiles = [NSMutableArray arrayWithCapacity:livePhotos.count];
-        for (int i = 0; i < livePhotos.count; i++) {
-            [downloadedFiles addObject:@{@"imageURL": livePhotos[i][@"imageURL"], 
-                                        @"videoURL": livePhotos[i][@"videoURL"],
-                                        @"imagePath": [NSNull null],
-                                        @"videoPath": [NSNull null]}];
-        }
-
-        // 进度计算 - 为三个阶段分配权重
-        NSInteger totalSteps = livePhotos.count * 10; // 每个实况照片总共10步(4+4+2)
-        __block NSInteger completedSteps = 0;
-        
-        // 创建临时目录
-        NSString *livePhotoPath = [[DYPlusPaths tempDir] stringByAppendingPathComponent:@"LivePhotoBatch"];
+        DYPlusManager *manager = [DYPlusManager shared];
+        NSString *batchID = [NSUUID UUID].UUIDString;
+        NSString *livePhotoPath = [[[DYPlusPaths tempDir] stringByAppendingPathComponent:@"LivePhotoBatch"]
+                                   stringByAppendingPathComponent:batchID];
         NSFileManager *fileManager = [NSFileManager defaultManager];
         [fileManager createDirectoryAtPath:livePhotoPath withIntermediateDirectories:YES attributes:nil error:nil];
 
-        // 更新进度的block
-        void (^updateProgress)(NSString *)= ^(NSString *statusText){
-            float progress = (float)completedSteps / totalSteps;
-            
+        NSObject *batchLock = [NSObject new];
+        __block BOOL cancelled = NO;
+        __block BOOL finished = NO;
+        NSMutableSet<NSString *> *batchTaskIDs = [NSMutableSet set];
+
+        NSMutableArray<NSMutableDictionary *> *downloadedFiles = [NSMutableArray arrayWithCapacity:totalCount];
+        for (NSInteger i = 0; i < totalCount; i++) {
+            NSDictionary *entry = [livePhotosCopy[i] isKindOfClass:[NSDictionary class]] ? livePhotosCopy[i] : @{};
+            NSString *imgURL = [entry[@"imageURL"] isKindOfClass:[NSString class]] ? entry[@"imageURL"] : @"";
+            NSString *vidURL = [entry[@"videoURL"] isKindOfClass:[NSString class]] ? entry[@"videoURL"] : @"";
+            [downloadedFiles addObject:[@{@"imageURL": imgURL,
+                                          @"videoURL": vidURL,
+                                          @"imagePath": [NSNull null],
+                                          @"videoPath": [NSNull null]} mutableCopy]];
+        }
+
+        // 进度计算 - 为三个阶段分配权重
+        NSInteger totalSteps = totalCount * 10; // 每个实况照片总共10步(4+4+2)
+        __block NSInteger completedSteps = 0;
+
+        void (^finishBatch)(NSInteger, BOOL) = ^(NSInteger finalSuccess, BOOL allowSuccessAnim) {
+            @synchronized(batchLock) {
+                if (finished) {
+                    return;
+                }
+                finished = YES;
+            }
+            [manager unregisterCancelHandlerForKey:batchID];
+            @synchronized(manager) {
+                [manager.progressViews removeObjectForKey:batchID];
+            }
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                [[NSFileManager defaultManager] removeItemAtPath:livePhotoPath error:nil];
+            });
             dispatch_async(dispatch_get_main_queue(), ^{
+                progressView.allowSuccessAnimation = allowSuccessAnim;
+                progressView.cancelBlock = nil;
+                [progressView dismiss];
+                if (completion) {
+                    completion(finalSuccess, totalCount);
+                }
+            });
+        };
+
+        dispatch_block_t cancelBatch = ^{
+            NSArray<NSString *> *taskIDsSnapshot = nil;
+            @synchronized(batchLock) {
+                if (cancelled || finished) {
+                    return;
+                }
+                cancelled = YES;
+                taskIDsSnapshot = [batchTaskIDs allObjects];
+                [batchTaskIDs removeAllObjects];
+            }
+            NSMutableArray<NSURLSessionTask *> *tasksToCancel = [NSMutableArray array];
+            @synchronized(manager) {
+                for (NSString *taskID in taskIDsSnapshot) {
+                    NSURLSessionTask *task = manager.downloadTasks[taskID];
+                    if (task) {
+                        [tasksToCancel addObject:task];
+                    }
+                    [manager.downloadTasks removeObjectForKey:taskID];
+                }
+            }
+            for (NSURLSessionTask *task in tasksToCancel) {
+                [task cancel];
+            }
+            progressView.isCancelled = YES;
+            finishBatch(0, NO);
+        };
+
+        [manager registerCancelHandler:cancelBatch forKey:batchID];
+        @synchronized(manager) {
+            [manager.progressViews setObject:progressView forKey:batchID];
+        }
+        progressView.cancelBlock = cancelBatch;
+
+        BOOL (^isBatchCancelled)(void) = ^BOOL {
+            @synchronized(batchLock) {
+                return cancelled || finished;
+            }
+        };
+
+        // 更新进度的block
+        void (^updateProgress)(NSString *) = ^(__unused NSString *statusText) {
+            NSInteger currentSteps = 0;
+            @synchronized(batchLock) {
+                if (cancelled || finished) {
+                    return;
+                }
+                currentSteps = completedSteps;
+            }
+            float progress = totalSteps > 0 ? (float)currentSteps / totalSteps : 0.0f;
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (isBatchCancelled()) {
+                    return;
+                }
                 [progressView setProgress:progress];
                 if (progressBlock) {
-                    progressBlock(completedSteps, totalSteps);
+                    progressBlock(currentSteps, totalSteps);
                 }
             });
         };
 
         // 下载完成后的处理
         void (^finishProcess)(void) = ^{
+            if (isBatchCancelled()) {
+                return;
+            }
             __block NSInteger successCount = 0;
-            
-            // 请求相册权限
-            [PHPhotoLibrary requestAuthorization:^(PHAuthorizationStatus status) {
-                if (status == PHAuthorizationStatusAuthorized) {
 
-                    dispatch_queue_t processQueue = dispatch_queue_create("com.dyyy.livephoto.process", DISPATCH_QUEUE_SERIAL);
-                    dispatch_group_t saveGroup = dispatch_group_create();
-                    
-                    NSInteger validFileCount = 0;
-                    for (NSDictionary *fileInfo in downloadedFiles) {
+            void (^handleAuth)(PHAuthorizationStatus) = ^(PHAuthorizationStatus status) {
+                if (isBatchCancelled()) {
+                    return;
+                }
+                BOOL authorized = (status == PHAuthorizationStatusAuthorized) ||
+                                  (status == PHAuthorizationStatusLimited);
+                if (!authorized) {
+                    [self showToast:@"没有相册权限，无法保存实况照片"];
+                    finishBatch(0, NO);
+                    return;
+                }
+
+                dispatch_queue_t processQueue = dispatch_queue_create("com.dyyy.livephoto.process", DISPATCH_QUEUE_SERIAL);
+                dispatch_group_t saveGroup = dispatch_group_create();
+
+                NSMutableArray<NSDictionary *> *validItems = [NSMutableArray array];
+                @synchronized(batchLock) {
+                    for (NSMutableDictionary *fileInfo in downloadedFiles) {
                         NSString *imagePath = fileInfo[@"imagePath"];
                         NSString *videoPath = fileInfo[@"videoPath"];
-                        
-                        if (![imagePath isKindOfClass:[NSNull class]] && 
-                            ![videoPath isKindOfClass:[NSNull class]] &&
-                            [fileManager fileExistsAtPath:imagePath] && 
+                        if ([imagePath isKindOfClass:[NSString class]] &&
+                            [videoPath isKindOfClass:[NSString class]] &&
+                            [fileManager fileExistsAtPath:imagePath] &&
                             [fileManager fileExistsAtPath:videoPath]) {
-                            validFileCount++;
+                            [validItems addObject:@{@"imagePath": imagePath, @"videoPath": videoPath}];
                         }
                     }
-                    
-                    if (validFileCount == 0) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            [progressView dismiss];
-                            [fileManager removeItemAtPath:livePhotoPath error:nil];
-                            if (completion) {
-                                completion(0, livePhotos.count);
+                }
+
+                if (validItems.count == 0) {
+                    finishBatch(0, NO);
+                    return;
+                }
+
+                for (NSDictionary *fileInfo in validItems) {
+                    if (isBatchCancelled()) {
+                        break;
+                    }
+                    NSString *imagePath = fileInfo[@"imagePath"];
+                    NSString *videoPath = fileInfo[@"videoPath"];
+
+                    dispatch_group_enter(saveGroup);
+
+                    dispatch_async(processQueue, ^{
+                        if (isBatchCancelled()) {
+                            [fileManager removeItemAtPath:imagePath error:nil];
+                            [fileManager removeItemAtPath:videoPath error:nil];
+                            dispatch_group_leave(saveGroup);
+                            return;
+                        }
+
+                        NSString *identifier = [NSUUID UUID].UUIDString;
+                        NSString *photoFile = [livePhotoPath stringByAppendingPathComponent:[NSString stringWithFormat:@"photo_%@.jpg", identifier]];
+                        NSString *videoFile = [livePhotoPath stringByAppendingPathComponent:[NSString stringWithFormat:@"video_%@.mov", identifier]];
+
+                        BOOL photoOK = [[DYPlusManager shared] addMetadataToPhoto:[NSURL fileURLWithPath:imagePath]
+                                                                       outputFile:photoFile
+                                                                       identifier:identifier];
+                        if (!photoOK) {
+                            [fileManager removeItemAtPath:imagePath error:nil];
+                            [fileManager removeItemAtPath:videoPath error:nil];
+                            [fileManager removeItemAtPath:photoFile error:nil];
+                            @synchronized(batchLock) {
+                                completedSteps += 2;
                             }
-                        });
+                            updateProgress(nil);
+                            dispatch_group_leave(saveGroup);
+                            return;
+                        }
+
+                        AVAssetReader *localReader = nil;
+                        AVAssetWriter *localWriter = nil;
+                        dispatch_queue_t localQueue = dispatch_queue_create("com.dyplus.livephoto.track", DISPATCH_QUEUE_SERIAL);
+                        dispatch_group_t localGroup = dispatch_group_create();
+
+                        [[DYPlusManager shared] addMetadataToVideoWithLocalVars:[NSURL fileURLWithPath:videoPath]
+                                                                      photoFile:photoFile
+                                                                     outputFile:videoFile
+                                                                     identifier:identifier
+                                                                         reader:&localReader
+                                                                         writer:&localWriter
+                                                                          queue:localQueue
+                                                                          group:localGroup
+                                                                       complete:^(BOOL success, NSString *outPhotoFile, NSString *outVideoFile, NSError *error) {
+                            if (isBatchCancelled() || !success || !outPhotoFile || !outVideoFile) {
+                                [fileManager removeItemAtPath:imagePath error:nil];
+                                [fileManager removeItemAtPath:videoPath error:nil];
+                                if (photoFile) [fileManager removeItemAtPath:photoFile error:nil];
+                                if (videoFile) [fileManager removeItemAtPath:videoFile error:nil];
+
+                                @synchronized(batchLock) {
+                                    completedSteps += 2;
+                                }
+                                updateProgress(nil);
+                                dispatch_group_leave(saveGroup);
+                                return;
+                            }
+
+                            NSURL *photo = [NSURL fileURLWithPath:outPhotoFile];
+                            NSURL *video = [NSURL fileURLWithPath:outVideoFile];
+
+                            [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+                                PHAssetCreationRequest *request = [PHAssetCreationRequest creationRequestForAsset];
+                                [request addResourceWithType:PHAssetResourceTypePhoto fileURL:photo options:nil];
+                                [request addResourceWithType:PHAssetResourceTypePairedVideo fileURL:video options:nil];
+                            } completionHandler:^(BOOL saved, NSError *_Nullable saveError) {
+                                [fileManager removeItemAtPath:imagePath error:nil];
+                                [fileManager removeItemAtPath:videoPath error:nil];
+                                [fileManager removeItemAtPath:outPhotoFile error:nil];
+                                [fileManager removeItemAtPath:outVideoFile error:nil];
+
+                                @synchronized(batchLock) {
+                                    if (saved && !cancelled && !finished) {
+                                        successCount++;
+                                    }
+                                    completedSteps += 2;
+                                }
+                                updateProgress(nil);
+                                dispatch_group_leave(saveGroup);
+                            }];
+                        }];
+                    });
+                }
+
+                dispatch_group_notify(saveGroup, dispatch_get_main_queue(), ^{
+                    if (isBatchCancelled()) {
                         return;
                     }
-                    
-                    __block NSInteger processedCount = 0;
-                    
-                    for (NSDictionary *fileInfo in downloadedFiles) {
-                        NSString *imagePath = fileInfo[@"imagePath"];
-                        NSString *videoPath = fileInfo[@"videoPath"];
-                        
-                        if (![imagePath isKindOfClass:[NSNull class]] && 
-                            ![videoPath isKindOfClass:[NSNull class]] &&
-                            [fileManager fileExistsAtPath:imagePath] && 
-                            [fileManager fileExistsAtPath:videoPath]) {
-                            
-                            dispatch_group_enter(saveGroup);
-                            
-                            dispatch_async(processQueue, ^{
-                                // 生成唯一标识符
-                                NSString *identifier = [NSUUID UUID].UUIDString;
-                                
-                                // 创建每个任务的专属实例变量，避免共享变量冲突
-                                AVAssetReader *localReader = nil;
-                                AVAssetWriter *localWriter = nil;
-                                dispatch_queue_t localQueue = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
-                                dispatch_group_t localGroup = dispatch_group_create();
-                                
-                                // 处理照片和元数据
-                                NSString *photoName = [imagePath lastPathComponent];
-                                NSString *photoFile = [[DYPlusManager shared] filePathFromTmp:photoName];
-                                [[DYPlusManager shared] addMetadataToPhoto:[NSURL fileURLWithPath:imagePath] 
-                                                              outputFile:photoFile 
-                                                             identifier:identifier];
-                                
-                                // 处理视频和元数据
-                                NSString *videoName = [videoPath lastPathComponent];
-                                NSString *videoFile = [[DYPlusManager shared] filePathFromTmp:videoName];
-                                
-                                // 使用本地变量而非全局共享变量
-                                [[DYPlusManager shared] addMetadataToVideoWithLocalVars:[NSURL fileURLWithPath:videoPath]
-                                                                          outputFile:videoFile
-                                                                         identifier:identifier
-                                                                           reader:&localReader
-                                                                           writer:&localWriter
-                                                                            queue:localQueue
-                                                                            group:localGroup
-                                                                         complete:^(BOOL success, NSString *photoFile, NSString *videoFile, NSError *error) {
-                                    if (success) {
-                                        NSURL *photo = [NSURL fileURLWithPath:photoFile];
-                                        NSURL *video = [NSURL fileURLWithPath:videoFile];
-                                        
-                                        [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-                                            PHAssetCreationRequest *request = [PHAssetCreationRequest creationRequestForAsset];
-                                            [request addResourceWithType:PHAssetResourceTypePhoto fileURL:photo options:nil];
-                                            [request addResourceWithType:PHAssetResourceTypePairedVideo fileURL:video options:nil];
-                                        } completionHandler:^(BOOL success, NSError *_Nullable error) {
-                                            if (success) {
-                                                successCount++;
-                                            }
-                                            
-                                            NSArray *filesToDelete = @[imagePath, videoPath, photoFile, videoFile];
-                                            for (NSString *path in filesToDelete) {
-                                                [fileManager removeItemAtPath:path error:nil];
-                                            }
-                                            
-                                            // 增加进度步数
-                                            processedCount++;
-                                            completedSteps += 2; // 每完成一个合成任务增加2步
-                                            updateProgress([NSString stringWithFormat:@"已合成 %ld/%ld", (long)processedCount, (long)validFileCount]);
-                                            
-                                            dispatch_group_leave(saveGroup);
-                                        }];
-                                    } else {
-                                        [fileManager removeItemAtPath:imagePath error:nil];
-                                        [fileManager removeItemAtPath:videoPath error:nil];
-                                        if (photoFile) [fileManager removeItemAtPath:photoFile error:nil];
-                                        if (videoFile) [fileManager removeItemAtPath:videoFile error:nil];
-                                        
-                                        // 增加进度步数（即使失败也增加）
-                                        processedCount++;
-                                        completedSteps += 2;
-                                        updateProgress([NSString stringWithFormat:@"已合成 %ld/%ld", (long)processedCount, (long)validFileCount]);
-                                        
-                                        dispatch_group_leave(saveGroup);
-                                    }
-                                }];
-                            });
-                        }
+                    NSInteger finalSuccess = 0;
+                    @synchronized(batchLock) {
+                        finalSuccess = successCount;
                     }
-                    
-                    dispatch_group_notify(saveGroup, dispatch_get_main_queue(), ^{
-                        progressView.allowSuccessAnimation = (successCount > 0);
-                        [progressView dismiss];
-                        
-                        [fileManager removeItemAtPath:livePhotoPath error:nil];
-                        
-                        if (completion) {
-                            completion(successCount, livePhotos.count);
-                        }
-                    });
-                } else {
-                    // 没有相册权限
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [progressView dismiss];
-                        [self showToast:@"没有相册权限，无法保存实况照片"];
-                        
-                        [fileManager removeItemAtPath:livePhotoPath error:nil];
-                        
-                        if (completion) {
-                            completion(0, livePhotos.count);
-                        }
-                    });
-                }
-            }];
+                    finishBatch(finalSuccess, finalSuccess > 0);
+                });
+            };
+
+            [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:handleAuth];
         };
 
-        // 第一阶段：批量下载所有图片
+        NSURLSession *fileSession = manager.fileDownloadSession;
+
+        // 第一阶段：批量下载所有图片（流式下载落盘，避免整份 NSData 占满内存）
         dispatch_group_t imageDownloadGroup = dispatch_group_create();
         updateProgress(@"正在下载图片...");
-        
-        for (NSInteger i = 0; i < livePhotos.count; i++) {
-            NSDictionary *livePhoto = downloadedFiles[i];
-            NSString *imageURLString = livePhoto[@"imageURL"];
-            NSURL *imageURL = [NSURL URLWithString:imageURLString];
-            
+
+        for (NSInteger i = 0; i < totalCount; i++) {
+            if (isBatchCancelled()) {
+                break;
+            }
+            NSString *imageURLString = nil;
+            @synchronized(batchLock) {
+                imageURLString = downloadedFiles[i][@"imageURL"];
+            }
+            NSURL *imageURL = imageURLString.length > 0 ? [NSURL URLWithString:imageURLString] : nil;
+
             if (!imageURL) {
-                completedSteps += 4; // 图片下载占4步
+                @synchronized(batchLock) {
+                    completedSteps += 4;
+                }
+                updateProgress(nil);
                 continue;
             }
-            
+
             dispatch_group_enter(imageDownloadGroup);
-            
-            // 创建文件路径
+
             NSString *uniqueID = [NSUUID UUID].UUIDString;
             NSString *imagePath = [livePhotoPath stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.heic", uniqueID]];
-            
-            // 配置下载会话
-            NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration defaultSessionConfiguration];
-            configuration.timeoutIntervalForRequest = 60.0;
-            NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
-            
-            NSURLSessionDataTask *imageTask = [session dataTaskWithURL:imageURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                if (!error && data) {
-                    if ([data writeToFile:imagePath atomically:YES]) {
-                        NSMutableDictionary *updatedInfo = [downloadedFiles[i] mutableCopy];
-                        updatedInfo[@"imagePath"] = imagePath;
-                        downloadedFiles[i] = updatedInfo;
-                    }
+            NSString *taskID = [NSString stringWithFormat:@"lp_img_%@_%@", batchID, uniqueID];
+
+            NSURLRequest *request = [NSURLRequest requestWithURL:imageURL
+                                                     cachePolicy:NSURLRequestUseProtocolCachePolicy
+                                                 timeoutInterval:60.0];
+            NSURLSessionDownloadTask *imageTask = [fileSession downloadTaskWithRequest:request completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+                [manager unregisterActiveTaskForKey:taskID];
+                BOOL shouldSave = NO;
+                @synchronized(batchLock) {
+                    [batchTaskIDs removeObject:taskID];
+                    shouldSave = !cancelled && !finished;
                 }
-                
-                completedSteps += 4; // 图片下载占4步
-                updateProgress([NSString stringWithFormat:@"已下载图片 %ld/%ld", (long)(i+1), (long)livePhotos.count]);
-                dispatch_group_leave(imageDownloadGroup);
-            }];
-            
-            [imageTask resume];
-        }
-        
-        // 所有图片下载完成后，开始下载视频
-        dispatch_group_notify(imageDownloadGroup, dispatch_get_main_queue(), ^{
-            updateProgress(@"正在下载视频...");
-            
-            dispatch_group_t videoDownloadGroup = dispatch_group_create();
-            
-            for (NSInteger i = 0; i < livePhotos.count; i++) {
-                NSDictionary *fileInfo = downloadedFiles[i];
-                
-                // 只处理图片下载成功的项
-                if ([fileInfo[@"imagePath"] isKindOfClass:[NSNull class]]) {
-                    completedSteps += 4; // 视频下载占4步
-                    continue;
-                }
-                
-                NSString *videoURLString = fileInfo[@"videoURL"];
-                NSURL *videoURL = [NSURL URLWithString:videoURLString];
-                
-                if (!videoURL) {
-                    completedSteps += 4; // 视频下载占4步
-                    continue;
-                }
-                
-                dispatch_group_enter(videoDownloadGroup);
-                
-                // 使用与图片相同的ID但不同的扩展名
-                NSString *imagePath = fileInfo[@"imagePath"];
-                NSString *baseName = [[imagePath lastPathComponent] stringByDeletingPathExtension];
-                NSString *videoPath = [livePhotoPath stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", baseName]];
-                
-                // 配置下载会话
-                NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration defaultSessionConfiguration];
-                configuration.timeoutIntervalForRequest = 60.0;
-                NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
-                
-                NSURLSessionDataTask *videoTask = [session dataTaskWithURL:videoURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                    if (!error && data) {
-                        if ([data writeToFile:videoPath atomically:YES]) {
-                            NSMutableDictionary *updatedInfo = [downloadedFiles[i] mutableCopy];
-                            updatedInfo[@"videoPath"] = videoPath;
-                            downloadedFiles[i] = updatedInfo;
+
+                NSInteger statusCode = [response isKindOfClass:[NSHTTPURLResponse class]]
+                    ? ((NSHTTPURLResponse *)response).statusCode
+                    : 200;
+                if (shouldSave && !error && location && statusCode < 400) {
+                    [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
+                    if ([[NSFileManager defaultManager] moveItemAtPath:location.path toPath:imagePath error:nil]) {
+                        @synchronized(batchLock) {
+                            if (!cancelled && !finished) {
+                                downloadedFiles[i][@"imagePath"] = imagePath;
+                            } else {
+                                [[NSFileManager defaultManager] removeItemAtPath:imagePath error:nil];
+                            }
                         }
                     }
-                    
-                    completedSteps += 4; // 视频下载占4步
-                    updateProgress([NSString stringWithFormat:@"已下载视频 %ld/%ld", (long)(i+1), (long)livePhotos.count]);
+                }
+
+                @synchronized(batchLock) {
+                    completedSteps += 4;
+                }
+                updateProgress(nil);
+                dispatch_group_leave(imageDownloadGroup);
+            }];
+
+            BOOL canResume = NO;
+            @synchronized(batchLock) {
+                if (!cancelled && !finished) {
+                    [batchTaskIDs addObject:taskID];
+                    canResume = YES;
+                }
+            }
+            if (canResume) {
+                [manager registerActiveTask:imageTask forKey:taskID];
+                [imageTask resume];
+            } else {
+                [imageTask cancel];
+                dispatch_group_leave(imageDownloadGroup);
+            }
+        }
+
+        // 所有图片下载完成后，开始下载视频
+        dispatch_group_notify(imageDownloadGroup, dispatch_get_main_queue(), ^{
+            if (isBatchCancelled()) {
+                return;
+            }
+            updateProgress(@"正在下载视频...");
+
+            dispatch_group_t videoDownloadGroup = dispatch_group_create();
+
+            for (NSInteger i = 0; i < totalCount; i++) {
+                if (isBatchCancelled()) {
+                    break;
+                }
+                NSString *imagePath = nil;
+                NSString *videoURLString = nil;
+                @synchronized(batchLock) {
+                    id imgObj = downloadedFiles[i][@"imagePath"];
+                    imagePath = [imgObj isKindOfClass:[NSString class]] ? imgObj : nil;
+                    videoURLString = downloadedFiles[i][@"videoURL"];
+                }
+
+                if (!imagePath) {
+                    @synchronized(batchLock) {
+                        completedSteps += 4;
+                    }
+                    updateProgress(nil);
+                    continue;
+                }
+
+                NSURL *videoURL = videoURLString.length > 0 ? [NSURL URLWithString:videoURLString] : nil;
+                if (!videoURL) {
+                    @synchronized(batchLock) {
+                        completedSteps += 4;
+                    }
+                    updateProgress(nil);
+                    continue;
+                }
+
+                dispatch_group_enter(videoDownloadGroup);
+
+                NSString *baseName = [[imagePath lastPathComponent] stringByDeletingPathExtension];
+                NSString *videoPath = [livePhotoPath stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", baseName]];
+                NSString *taskID = [NSString stringWithFormat:@"lp_vid_%@_%@", batchID, baseName];
+
+                NSURLRequest *request = [NSURLRequest requestWithURL:videoURL
+                                                         cachePolicy:NSURLRequestUseProtocolCachePolicy
+                                                     timeoutInterval:60.0];
+                NSURLSessionDownloadTask *videoTask = [fileSession downloadTaskWithRequest:request completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+                    [manager unregisterActiveTaskForKey:taskID];
+                    BOOL shouldSave = NO;
+                    @synchronized(batchLock) {
+                        [batchTaskIDs removeObject:taskID];
+                        shouldSave = !cancelled && !finished;
+                    }
+
+                    NSInteger statusCode = [response isKindOfClass:[NSHTTPURLResponse class]]
+                        ? ((NSHTTPURLResponse *)response).statusCode
+                        : 200;
+                    if (shouldSave && !error && location && statusCode < 400) {
+                        [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
+                        if ([[NSFileManager defaultManager] moveItemAtPath:location.path toPath:videoPath error:nil]) {
+                            @synchronized(batchLock) {
+                                if (!cancelled && !finished) {
+                                    downloadedFiles[i][@"videoPath"] = videoPath;
+                                } else {
+                                    [[NSFileManager defaultManager] removeItemAtPath:videoPath error:nil];
+                                }
+                            }
+                        }
+                    }
+
+                    @synchronized(batchLock) {
+                        completedSteps += 4;
+                    }
+                    updateProgress(nil);
                     dispatch_group_leave(videoDownloadGroup);
                 }];
-                
-                [videoTask resume];
+
+                BOOL canResume = NO;
+                @synchronized(batchLock) {
+                    if (!cancelled && !finished) {
+                        [batchTaskIDs addObject:taskID];
+                        canResume = YES;
+                    }
+                }
+                if (canResume) {
+                    [manager registerActiveTask:videoTask forKey:taskID];
+                    [videoTask resume];
+                } else {
+                    [videoTask cancel];
+                    dispatch_group_leave(videoDownloadGroup);
+                }
             }
-            
+
             // 所有视频下载完成后，开始合成实况照片
             dispatch_group_notify(videoDownloadGroup, dispatch_get_main_queue(), ^{
+                if (isBatchCancelled()) {
+                    return;
+                }
                 finishProcess();
             });
         });
@@ -1967,36 +2187,37 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 
 // 使用本地变量处理视频
 - (void)addMetadataToVideoWithLocalVars:(NSURL *)videoURL
+                              photoFile:(NSString *)photoFile
                              outputFile:(NSString *)outputFile
-                            identifier:(NSString *)identifier
-                                reader:(AVAssetReader **)readerPtr
-                                writer:(AVAssetWriter **)writerPtr
-                                 queue:(dispatch_queue_t)workQueue
-                                 group:(dispatch_group_t)workGroup
-                              complete:(void (^)(BOOL success, NSString *photoFile, NSString *videoFile, NSError *error))complete {
+                             identifier:(NSString *)identifier
+                                 reader:(AVAssetReader **)readerPtr
+                                 writer:(AVAssetWriter **)writerPtr
+                                  queue:(dispatch_queue_t)workQueue
+                                  group:(dispatch_group_t)workGroup
+                               complete:(void (^)(BOOL success, NSString *photoFile, NSString *videoFile, NSError *error))complete {
     NSError *error = nil;
     AVAsset *videoAsset = [AVAsset assetWithURL:videoURL];
     AVAssetReader *assetReader = [AVAssetReader assetReaderWithAsset:videoAsset error:&error];
-    if (error) {
-        if (complete) complete(NO, nil, nil, error);
+    if (error || !assetReader) {
+        if (complete) complete(NO, photoFile, nil, error);
         return;
     }
     
-    *readerPtr = assetReader;
+    if (readerPtr) *readerPtr = assetReader;
     
-    NSMutableArray<AVMetadataItem *> *metadata = videoAsset.metadata.mutableCopy;
+    NSMutableArray<AVMetadataItem *> *metadata = [videoAsset.metadata mutableCopy] ?: [NSMutableArray array];
     AVMetadataItem *item = [self createContentIdentifierMetadataItem:identifier];
     [metadata addObject:item];
     NSURL *videoFileURL = [NSURL fileURLWithPath:outputFile];
     [self deleteFile:outputFile];
     
     AVAssetWriter *assetWriter = [AVAssetWriter assetWriterWithURL:videoFileURL fileType:AVFileTypeQuickTimeMovie error:&error];
-    if (error) {
-        if (complete) complete(NO, nil, nil, error);
+    if (error || !assetWriter) {
+        if (complete) complete(NO, photoFile, nil, error);
         return;
     }
     
-    *writerPtr = assetWriter;
+    if (writerPtr) *writerPtr = assetWriter;
     [assetWriter setMetadata:metadata];
     
     NSArray<AVAssetTrack *> *tracks = [videoAsset tracks];
@@ -2022,24 +2243,37 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         }
     }
     
-    AVAssetWriterInput *input = [self createStillImageTimeAssetWriterInput];
-    AVAssetWriterInputMetadataAdaptor *adaptor = [AVAssetWriterInputMetadataAdaptor assetWriterInputMetadataAdaptorWithAssetWriterInput:input];
-    if ([assetWriter canAddInput:input]) {
-        [assetWriter addInput:input];
+    AVAssetWriterInput *metaInput = [self createStillImageTimeAssetWriterInput];
+    AVAssetWriterInputMetadataAdaptor *adaptor = metaInput ? [AVAssetWriterInputMetadataAdaptor assetWriterInputMetadataAdaptorWithAssetWriterInput:metaInput] : nil;
+    if (metaInput && [assetWriter canAddInput:metaInput]) {
+        [assetWriter addInput:metaInput];
     }
     
-    [assetWriter startWriting];
+    if (![assetWriter startWriting]) {
+        if (complete) complete(NO, photoFile, nil, assetWriter.error);
+        return;
+    }
     [assetWriter startSessionAtSourceTime:kCMTimeZero];
-    [assetReader startReading];
+    if (![assetReader startReading]) {
+        [assetWriter cancelWriting];
+        if (complete) complete(NO, photoFile, nil, assetReader.error);
+        return;
+    }
     
-    AVMetadataItem *timedItem = [self createStillImageTimeMetadataItem];
-    CMTimeRange timedRange = CMTimeRangeMake(kCMTimeZero, CMTimeMake(1, 100));
-    AVTimedMetadataGroup *timedMetadataGroup = [[AVTimedMetadataGroup alloc] initWithItems:@[ timedItem ] timeRange:timedRange];
-    [adaptor appendTimedMetadataGroup:timedMetadataGroup];
+    if (adaptor) {
+        AVMetadataItem *timedItem = [self createStillImageTimeMetadataItem];
+        CMTimeRange timedRange = CMTimeRangeMake(kCMTimeZero, CMTimeMake(1, 100));
+        AVTimedMetadataGroup *timedMetadataGroup = [[AVTimedMetadataGroup alloc] initWithItems:@[ timedItem ] timeRange:timedRange];
+        [adaptor appendTimedMetadataGroup:timedMetadataGroup];
+        [metaInput markAsFinished];
+    }
     
-    for (NSInteger i = 0; i < assetReader.outputs.count; ++i) {
+    // AVAssetWriterInput requestMediaDataWhenReadyOnQueue: 要求串行队列
+    dispatch_queue_t serialQueue = dispatch_queue_create("com.dyplus.livephoto.track", DISPATCH_QUEUE_SERIAL);
+    NSInteger trackCount = MIN(assetReader.outputs.count, assetWriter.inputs.count);
+    for (NSInteger i = 0; i < trackCount; ++i) {
         dispatch_group_enter(workGroup);
-        [self writeTrackWithLocalVars:i reader:assetReader writer:assetWriter queue:workQueue group:workGroup];
+        [self writeTrackWithLocalVars:i reader:assetReader writer:assetWriter queue:serialQueue group:workGroup];
     }
     
     dispatch_group_notify(workGroup, dispatch_get_main_queue(), ^{
@@ -2047,17 +2281,15 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
         [assetWriter finishWritingWithCompletionHandler:^{
             AVAssetWriterStatus status = assetWriter.status;
             if (status == AVAssetWriterStatusCompleted) {
-                NSString *photoName = [[videoURL lastPathComponent] stringByDeletingPathExtension];
-                NSString *photoFile = [self filePathFromTmp:[photoName stringByAppendingPathExtension:@"heic"]];
                 if (complete) complete(YES, photoFile, outputFile, nil);
             } else {
-                if (complete) complete(NO, nil, nil, assetWriter.error);
+                if (complete) complete(NO, photoFile, nil, assetWriter.error);
             }
         }];
     });
 }
 
-// 处理视频曲目的写入
+// 处理视频曲目的写入（必须在串行队列上执行，且每条轨道只 leave 一次）
 - (void)writeTrackWithLocalVars:(NSInteger)trackIndex 
                          reader:(AVAssetReader *)assetReader
                          writer:(AVAssetWriter *)assetWriter
@@ -2065,8 +2297,12 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
                           group:(dispatch_group_t)workGroup {
     AVAssetReaderOutput *output = assetReader.outputs[trackIndex];
     AVAssetWriterInput *input = assetWriter.inputs[trackIndex];
+    __block BOOL finished = NO;
 
     [input requestMediaDataWhenReadyOnQueue:workQueue usingBlock:^{
+        if (finished) {
+            return;
+        }
         while (input.readyForMoreMediaData) {
             AVAssetReaderStatus status = assetReader.status;
             CMSampleBufferRef buffer = NULL;
@@ -2074,11 +2310,13 @@ static BOOL DYPlusWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
                 BOOL success = [input appendSampleBuffer:buffer];
                 CFRelease(buffer);
                 if (!success) {
+                    finished = YES;
                     [input markAsFinished];
                     dispatch_group_leave(workGroup);
                     return;
                 }
             } else {
+                finished = YES;
                 [input markAsFinished];
                 dispatch_group_leave(workGroup);
                 return;

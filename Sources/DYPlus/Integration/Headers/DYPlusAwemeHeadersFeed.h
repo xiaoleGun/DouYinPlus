@@ -175,11 +175,8 @@
 #define DYPlusVC_DEFINED
 #endif
 
-@interface AWEElementStackView : UIView
-@property(nonatomic, copy) NSString *accessibilityLabel;
-@property(nonatomic, assign) CGRect frame;
-@property(nonatomic, strong) NSArray *subviews;
-@property(nonatomic, assign) CGAffineTransform transform;
+// 40.7.0 元数据确认继承 UIStackView；几何/可见性属性沿用 UIKit 的声明。
+@interface AWEElementStackView : UIStackView
 @end
 
 
@@ -265,7 +262,7 @@
 @end
 
 
-@interface AFDCancelMuteAwemeView : UIView
+@interface AFDCancelMuteAwemeView : UIButton
 @property(nonatomic, strong, readonly) UIView *superview;
 @property(nonatomic, assign, getter=isHidden) BOOL hidden;
 @end

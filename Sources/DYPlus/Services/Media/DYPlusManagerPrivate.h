@@ -15,10 +15,14 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 @property(nonatomic, strong)
-    NSMutableDictionary<NSString *, NSURLSessionDownloadTask *> *downloadTasks;
+    NSMutableDictionary<NSString *, NSURLSessionTask *> *downloadTasks;
 @property(nonatomic, strong)
     NSMutableDictionary<NSString *, DYPlusToast *> *progressViews;
 @property(nonatomic, strong) NSOperationQueue *downloadQueue;
+@property(nonatomic, strong) NSURLSession *downloadSession;
+@property(nonatomic, strong) NSURLSession *fileDownloadSession;
+@property(nonatomic, strong)
+    NSMutableDictionary<NSString *, dispatch_block_t> *cancelHandlers;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *>
     *taskProgressMap;
 @property(nonatomic, strong)
@@ -42,6 +46,11 @@ NS_ASSUME_NONNULL_BEGIN
     NSMutableDictionary<NSString *,
                         void (^)(NSInteger successCount, NSInteger totalCount)>
         *batchCompletionBlocks;
+
+- (void)registerActiveTask:(NSURLSessionTask *)task forKey:(NSString *)taskID;
+- (void)unregisterActiveTaskForKey:(NSString *)taskID;
+- (void)registerCancelHandler:(dispatch_block_t)handler forKey:(NSString *)handlerID;
+- (void)unregisterCancelHandlerForKey:(NSString *)handlerID;
 @end
 
 NS_ASSUME_NONNULL_END

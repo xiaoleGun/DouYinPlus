@@ -4,7 +4,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * DYYY++ 崩溃日志自动抓取
- * 捕获未捕获 ObjC 异常与致命信号，写入 Documents/DYYY/CrashLogs/。
+ * 捕获未捕获 ObjC 异常与致命信号，写入 Documents/DYPlus/Logs/。
  */
 @interface DYPlusCrashCatcher : NSObject
 

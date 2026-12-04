@@ -6,126 +6,66 @@
 //
 
 #import "Integration/Common/DYPlusMainHooksShared.h"
+#import "Core/UI/DYPlusUIContext.h"
+#import "Features/Live/DYPlusLiveBottomAvoidance.h"
 
 %hook AWECommentContainerViewController
 
 - (void)viewWillAppear:(BOOL)animated {
+    dyplusCommentViewVisible = YES;
+    DYPlusSetMediaLayoutSuspended(YES);
 	%orig;
-	dyplusCommentViewVisible = YES;
 	[dyplusCurrentFullScreenInteractionVC.viewIfLoaded setNeedsLayout];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
 	%orig;
 	dyplusCommentViewVisible = NO;
-	[dyplusCurrentFullScreenInteractionVC.viewIfLoaded setNeedsLayout];
+    DYPlusSetMediaLayoutSuspended(NO);
+    [UIView performWithoutAnimation:^{
+        UIView *view = dyplusCurrentFullScreenInteractionVC.viewIfLoaded;
+        [view setNeedsLayout];
+        [view layoutIfNeeded];
+        DYPlusRefreshFeedInformationOverlays();
+    }];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    // 在宿主写回最终播放布局前恢复接管，避免最终一帧先落到原生底部再上移。
+    DYPlusSetMediaLayoutSuspended(NO);
+    [dyplusCurrentFullScreenInteractionVC.viewIfLoaded setNeedsLayout];
+    id<UIViewControllerTransitionCoordinator> coordinator = self.transitionCoordinator;
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        DYPlusSetMediaLayoutSuspended(context.isCancelled);
+        if (!context.isCancelled) {
+            [UIView performWithoutAnimation:^{
+                UIView *view = dyplusCurrentFullScreenInteractionVC.viewIfLoaded;
+                [view setNeedsLayout];
+                [view layoutIfNeeded];
+                DYPlusRefreshFeedInformationOverlays();
+            }];
+        }
+    }];
 }
 
 %end
 
-%hook TTMetalView
-- (void)setCenter:(CGPoint)center {
-    if (DYPlusFullScreenCommentOriginalLayoutActive()) {
-        %orig(center);
-        return;
-    }
-    BOOL shouldAdjust = NO;
-    UIView *view = (UIView *)self;
-    if (DYPlusGetBool(@"DYYYisEnableFullScreen")) {
-        CGFloat viewWidth = CGRectGetWidth(view.bounds);
-        CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
-        if (viewWidth + 0.5f >= screenWidth) {
-            UIViewController *vc = [DYPlusUtils findViewControllerFromView:view];
-            Class playClass = %c(AWEPlayVideoViewController);
-            if (playClass && [vc isKindOfClass:playClass]) {
-                AWEPlayVideoViewController *playVC = (AWEPlayVideoViewController *)vc;
-                AWEAwemeModel *model = playVC.model;
-                if ([model respondsToSelector:@selector(isShowLandscapeEntryView)] && model.isShowLandscapeEntryView) {
-                    shouldAdjust = YES;
-                }
-            }
-        }
-    }
-
-    if (shouldAdjust && tabHeight > 0) {
-        center.y -= tabHeight * 0.5;
-    }
-
-    %orig(center);
+// 原生播放器同时维护裁剪/顶点矩阵。只观察布局，不能另改 TTPlayer/Metal 的 frame 或 center。
+@interface DYPlusFullscreenRenderer : UIView
+@end
+%group DYPlusFullscreenRendererHooks
+%hook DYPlusFullscreenRenderer
+- (void)layoutSubviews {
+    %orig;
+    DYPlusRefreshVideoPresentationForRenderer(self);
 }
 %end
-
-%hook TTMetalViewNew
-- (void)setCenter:(CGPoint)center {
-    if (DYPlusFullScreenCommentOriginalLayoutActive()) {
-        %orig(center);
-        return;
-    }
-    BOOL shouldAdjust = NO;
-    UIView *view = (UIView *)self;
-    if (DYPlusGetBool(@"DYYYisEnableFullScreen")) {
-        CGFloat viewWidth = CGRectGetWidth(view.bounds);
-        CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
-        if (viewWidth + 0.5f >= screenWidth) {
-            UIViewController *vc = [DYPlusUtils findViewControllerFromView:view];
-            Class playClass = %c(AWEPlayVideoViewController);
-            if (playClass && [vc isKindOfClass:playClass]) {
-                AWEPlayVideoViewController *playVC = (AWEPlayVideoViewController *)vc;
-                AWEAwemeModel *model = playVC.model;
-                if ([model respondsToSelector:@selector(isShowLandscapeEntryView)] && model.isShowLandscapeEntryView) {
-                    shouldAdjust = YES;
-                }
-            }
-        }
-    }
-
-    if (shouldAdjust && tabHeight > 0) {
-        center.y -= tabHeight * 0.5;
-    }
-
-    %orig(center);
-}
-%end
-
-%hook TTMetalViewVP
-- (void)setCenter:(CGPoint)center {
-    if (DYPlusFullScreenCommentOriginalLayoutActive()) {
-        %orig(center);
-        return;
-    }
-    BOOL shouldAdjust = NO;
-    UIView *view = (UIView *)self;
-    if (DYPlusGetBool(@"DYYYisEnableFullScreen")) {
-        CGFloat viewWidth = CGRectGetWidth(view.bounds);
-        CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
-        if (viewWidth + 0.5f >= screenWidth) {
-            UIViewController *vc = [DYPlusUtils findViewControllerFromView:view];
-            Class playClass = %c(AWEPlayVideoViewController);
-            if (playClass && [vc isKindOfClass:playClass]) {
-                AWEPlayVideoViewController *playVC = (AWEPlayVideoViewController *)vc;
-                AWEAwemeModel *model = playVC.model;
-                if ([model respondsToSelector:@selector(isShowLandscapeEntryView)] && model.isShowLandscapeEntryView) {
-                    shouldAdjust = YES;
-                }
-            }
-        }
-    }
-
-    if (shouldAdjust && tabHeight > 0) {
-        center.y -= tabHeight * 0.5;
-    }
-
-    %orig(center);
-}
 %end
 
 // 全屏模式下纯模式页进度指示器位置调整（移植自 DYYY12345/DYYY.xm:12597-12604）
 %hook AWEStoryProgressContainerView
 - (void)setCenter:(CGPoint)center {
-    UIViewController *vc = [DYPlusUtils findViewControllerFromView:self];
-    if ([vc isKindOfClass:NSClassFromString(@"AWEFeedPlayControlImpl.PureModePageCellViewController")] && DYPlusGetBool(@"DYYYisEnableFullScreen")) {
-        center.y -= tabHeight;
-    }
     %orig(center);
 }
 %end
@@ -135,13 +75,7 @@
 - (void)layoutSubviews {
     %orig;
 
-    if (DYPlusGetBool(@"DYYYisEnableFullScreen") && tabHeight > 0) {
-        for (UIView *subview in self.subviews) {
-            CGRect frame = subview.frame;
-            frame.origin.y -= tabHeight;
-            subview.frame = frame;
-        }
-    }
+    // 非视频内容保持原生布局。
 }
 %end
 
@@ -152,18 +86,57 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
 
 %hook UIView
 
-- (void)setFrame:(CGRect)frame {
+- (void)setTransform:(CGAffineTransform)transform {
+    BOOL managed=DYPlusInformationGeometryManaged(self);
+    CGAffineTransform wanted=DYPlusInformationTransformForHostWrite(self,transform);
+    if (managed && CGAffineTransformEqualToTransform(self.transform,wanted)) return;
+    %orig(wanted);
+    DYPlusInformationDidWriteGeometry(self);
+    DYPlusLiveInformationDidWriteGeometry(self);
+    DYPlusVideoContainerTransformChanged(self);
+}
+- (void)setCenter:(CGPoint)center {
+    CGPoint wanted=DYPlusInformationCenterForHostWrite(self,center);
+    if (DYPlusInformationGeometryManaged(self) && CGPointEqualToPoint(self.center,wanted)) return;
+    %orig(wanted);
+    DYPlusInformationDidWriteGeometry(self);
+    DYPlusLiveInformationDidWriteGeometry(self);
+}
+- (void)setBounds:(CGRect)bounds {
+    if (DYPlusInformationGeometryManaged(self) && CGRectEqualToRect(self.bounds,bounds)) return;
+    %orig(bounds);
+    DYPlusInformationDidWriteGeometry(self);
+    DYPlusLiveInformationDidWriteGeometry(self);
+}
 
+- (void)setFrame:(CGRect)frame {
+    if (DYPlusCommerceViewportManaged(self)) {
+        CGRect wanted=DYPlusCommerceViewportFrame(self,frame);
+        if (!CGRectEqualToRect(wanted,self.frame)) %orig(wanted);
+        return;
+    }
+    if (DYPlusInformationGeometryManaged(self)) {
+        CGRect wanted=DYPlusInformationFrameForHostWrite(self,frame);
+        if (CGRectEqualToRect(self.frame,wanted)) return;
+        %orig(wanted);
+        DYPlusInformationDidWriteGeometry(self);
+        DYPlusLiveInformationDidWriteGeometry(self);
+        return;
+    }
     if ([self isKindOfClass:%c(AWEIMSkylightListView)] && DYPlusCachedBool(@"DYYYisHiddenAvatarList")) {
         frame = CGRectZero;
     }
 
-    if (!DYPlusLegacyCommentBlurActive() && !DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
+    if (!DYPlusLegacyCommentBlurActive()) {
         %orig;
         return;
     }
 
     UIViewController *vc = DYPlusFindVCWithCache(self);
+    if (DYPlusUsesNativeVideoDetailLayout(self)) {
+        %orig(frame);
+        return;
+    }
     if (DYPlusViewControllerChainLooksLikeChat(vc)) {
         %orig(frame);
         return;
@@ -182,30 +155,17 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
     }
     
     if (isPlayVC) {
-
-        if (DYPlusLegacyCommentBlurActive() && frame.origin.x != 0) {
-            return;
-        } else if (DYPlusCachedBool(@"DYYYisEnableFullScreen") && frame.origin.x != 0 && frame.origin.y != 0) {
-            %orig;
-            return;
-        } else {
-            CGRect superviewFrame = self.superview.frame;
-
-            if (superviewFrame.size.height > 0 && frame.size.height > 0 && frame.size.height < superviewFrame.size.height && frame.origin.x == 0 && frame.origin.y == 0) {
-
-                CGFloat heightDifference = superviewFrame.size.height - frame.size.height;
-                if (fabs(heightDifference - tabHeight) < 1.0) {
-                    frame.size.height = superviewFrame.size.height;
-                    %orig(frame);
-                    return;
-                }
-            }
-        }
+        if (DYPlusLegacyCommentBlurActive() && frame.origin.x != 0) return;
+        // 首页全屏通过独立系统背景延伸实现，不改视频或文字的原始尺寸。
     }
     %orig;
 }
 
 - (void)setAlpha:(CGFloat)alpha {
+    if (DYPlusUsesNativeVideoDetailLayout(self)) {
+        %orig(alpha);
+        return;
+    }
     if (alpha > 0) {
         NSString *transparentValue = DYPlusCachedString(@"DYYYGlobalTransparency");
         if (transparentValue.length > 0) {
@@ -232,32 +192,15 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
         return;
     }
 
-    if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-        UIViewController *vc = DYPlusFindVCWithCache(self);
-        if ([vc isKindOfClass:%c(AWEAwemeDetailTableViewController)] ||
-            [vc isKindOfClass:%c(AWEAwemeDetailCellViewController)]) {
-            %orig([UIColor clearColor]);
-            return;
-        }
-    }
-
+    // 详情页的分页背景、顶部遮盖和输入栏由宿主管理，不能全局清空。
     %orig(backgroundColor);
 }
 
 - (void)layoutSubviews {
     %orig;
+    if (DYPlusUsesNativeVideoDetailLayout(self)) return;
 
-    if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-        if (self.frame.size.height == tabHeight && tabHeight > 0) {
-            UIViewController *vc = DYPlusFindVCWithCache(self);
-            if ([vc isKindOfClass:NSClassFromString(@"AWEMixVideoPanelDetailTableViewController")] || [vc isKindOfClass:NSClassFromString(@"AWECommentInputViewController")] ||
-                [vc isKindOfClass:NSClassFromString(@"AWEAwemeDetailTableViewController")]) {
-                self.backgroundColor = [UIColor clearColor];
-            }
-        }
-    }
-
-    if (DYPlusCachedBool(@"DYYYisEnableFullScreen") || DYPlusLegacyCommentBlurActive()) {
+    if (DYPlusLegacyCommentBlurActive()) {
         UIViewController *vc = DYPlusFindVCWithCache(self);
         if ([vc isKindOfClass:%c(AWEPlayInteractionViewController)]) {
             for (UIView *subview in self.subviews) {
@@ -329,26 +272,8 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
 %hook AWEAwemeDetailTableView
 
 - (void)setFrame:(CGRect)frame {
-	UIViewController *vc = [DYPlusUtils findViewControllerFromView:self];
-	if (DYPlusFullScreenCommentOriginalLayoutActive() || DYPlusViewControllerChainLooksLikeChat(vc)) {
-		%orig(frame);
-		return;
-	}
-	// 检查是否启用了全屏模式（通过用户默认设置）
-	if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-		// 获取设备屏幕的高度
-		CGFloat screenHeight = [UIScreen mainScreen].bounds.size.height;
-
-		// 计算frame高度与屏幕高度的余数
-		CGFloat remainder = fmod(frame.size.height, screenHeight);
-		// 如果余数不为0，说明高度不是屏幕高度的整数倍
-		if (remainder != 0) {
-			// 调整frame高度，使其成为屏幕高度的整数倍，确保视图填满整个屏幕
-			frame.size.height += (screenHeight - remainder);
-		}
-	}
-	// 调用原始的setFrame:方法来设置调整后的frame
-	%orig(frame);
+    // 必须与宿主 cellHeight/contentOffset/paging 步长一致，不能单独改 table 的高度。
+    %orig(frame);
 }
 
 %end
@@ -357,23 +282,6 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
 
 // 调整视频面板的框架位置，实现全屏显示效果
 - (void)setFrame:(CGRect)frame {
-	if (DYPlusFullScreenCommentOriginalLayoutActive()) {
-		%orig(frame);
-		return;
-	}
-	if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-		// 计算目标Y坐标，减去底部标签栏的高度
-		CGFloat targetY = frame.origin.y - tabHeight;
-		CGFloat screenHeightMinusGDiff = [UIScreen mainScreen].bounds.size.height - tabHeight;
-
-		// 设置误差容忍度，防止精度问题
-		CGFloat tolerance = 10.0;
-
-		// 只有当接近屏幕底部时才调整位置
-		if (fabs(targetY - screenHeightMinusGDiff) <= tolerance) {
-			frame.origin.y = targetY;
-		}
-	}
 	%orig(frame);
 }
 
@@ -381,9 +289,6 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
 - (void)layoutSubviews {
 	%orig;
 
-	if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-		self.backgroundColor = [UIColor clearColor];
-	}
 }
 
 %end
@@ -423,6 +328,8 @@ static UIViewController *DYPlusFindVCWithCache(UIView *view) {
 
 %ctor {
     %init;
+    Class renderer = NSClassFromString(@"TTMetalViewVP") ?: NSClassFromString(@"TTMetalViewNew") ?: NSClassFromString(@"TTMetalView");
+    if (renderer) %init(DYPlusFullscreenRendererHooks, DYPlusFullscreenRenderer = renderer);
 
     // 初始化评论区毛玻璃视图缩放修复类组
     Class imageContentClass = objc_getClass("BDMultiContentContainer.ImageContentView");

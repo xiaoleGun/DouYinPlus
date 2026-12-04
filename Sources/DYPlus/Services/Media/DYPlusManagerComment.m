@@ -91,17 +91,25 @@
     __block NSInteger successCount = 0;
     __block NSInteger livePhotoCount = 0;
     __block NSInteger failedCount = 0;
+    NSObject *countsLock = [NSObject new];
 
     dispatch_group_t group = dispatch_group_create();
 
     // 保存普通图片
     if (normalImages.count > 0) {
         dispatch_group_enter(group);
+        __block BOOL normalLeft = NO;
         [self downloadAllImagesWithProgress:[normalImages mutableCopy]
                                    progress:nil
                                  completion:^(NSInteger imgSuccess, NSInteger imgTotal) {
-            successCount += imgSuccess;
-            failedCount += (imgTotal - imgSuccess);
+            @synchronized(countsLock) {
+                if (normalLeft) {
+                    return;
+                }
+                normalLeft = YES;
+                successCount += imgSuccess;
+                failedCount += (imgTotal - imgSuccess);
+            }
             dispatch_group_leave(group);
         }];
     }
@@ -109,12 +117,19 @@
     // 保存实况照片
     if (livePhotos.count > 0) {
         dispatch_group_enter(group);
+        __block BOOL liveLeft = NO;
         [self downloadAllLivePhotosWithProgress:livePhotos
                                        progress:nil
                                      completion:^(NSInteger lpSuccess, NSInteger lpTotal) {
-            successCount += lpSuccess;
-            livePhotoCount = lpSuccess;
-            failedCount += (lpTotal - lpSuccess);
+            @synchronized(countsLock) {
+                if (liveLeft) {
+                    return;
+                }
+                liveLeft = YES;
+                successCount += lpSuccess;
+                livePhotoCount = lpSuccess;
+                failedCount += (lpTotal - lpSuccess);
+            }
             dispatch_group_leave(group);
         }];
     }
@@ -270,9 +285,13 @@
         [DYPlusUtils showToast:@"无法获取表情视图"];
         return;
     }
-    [PHPhotoLibrary requestAuthorization:^(PHAuthorizationStatus status) {
+    void (^handleAuth)(PHAuthorizationStatus) = ^(PHAuthorizationStatus status) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (status != PHAuthorizationStatusAuthorized) {
+        BOOL authorized = (status == PHAuthorizationStatusAuthorized);
+        if (@available(iOS 14, *)) {
+            authorized = authorized || (status == PHAuthorizationStatusLimited);
+        }
+        if (!authorized) {
             [DYPlusUtils showToast:@"需要相册权限才能保存"];
             return;
         }
@@ -280,16 +299,15 @@
             [self saveHeifSticker:targetStickerView];
             return;
         }
+        // 在主线程读取 UIImageView 属性，避免后台线程访问 UIKit
+        NSArray *images = [DYPlusUtils getImagesFromYYAnimatedImageView:targetStickerView];
+        CGFloat duration = [DYPlusUtils getDurationFromYYAnimatedImageView:targetStickerView];
+        if (!images || images.count == 0) {
+            [DYPlusUtils showToast:@"无法获取表情帧"];
+            return;
+        }
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-          NSArray *images = [DYPlusUtils getImagesFromYYAnimatedImageView:targetStickerView];
-          CGFloat duration = [DYPlusUtils getDurationFromYYAnimatedImageView:targetStickerView];
-          if (!images || images.count == 0) {
-              dispatch_async(dispatch_get_main_queue(), ^{
-                [DYPlusUtils showToast:@"无法获取表情帧"];
-              });
-              return;
-          }
-          NSString *tempPath = [[DYPlusPaths tempDir] stringByAppendingPathComponent:[NSString stringWithFormat:@"sticker_%ld.gif", (long)[[NSDate date] timeIntervalSince1970]]];
+          NSString *tempPath = [[DYPlusPaths tempDir] stringByAppendingPathComponent:[NSString stringWithFormat:@"sticker_%@.gif", [NSUUID UUID].UUIDString]];
           BOOL success = [DYPlusUtils createGIFWithImages:images
                                                duration:duration
                                                    path:tempPath
@@ -297,6 +315,8 @@
                                                }];
           dispatch_async(dispatch_get_main_queue(), ^{
             if (!success) {
+                [[NSFileManager defaultManager] removeItemAtPath:tempPath error:nil];
+                [DYPlusUtils showToast:@"表情转换失败"];
                 return;
             }
             [DYPlusUtils saveGIFToPhotoLibrary:tempPath
@@ -311,7 +331,12 @@
           });
         });
       });
-    }];
+    };
+    if (@available(iOS 14, *)) {
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:handleAuth];
+    } else {
+        [PHPhotoLibrary requestAuthorization:handleAuth];
+    }
 }
 
 + (void)saveHeifSticker:(YYAnimatedImageView *)stickerView {

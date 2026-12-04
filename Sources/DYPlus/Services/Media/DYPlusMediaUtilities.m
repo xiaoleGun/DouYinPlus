@@ -382,8 +382,12 @@ static BOOL DYPlusUtilsWriteGIFUsingYYDecoder(YYImageDecoder *decoder, NSURL *gi
 
     for (NSUInteger i = 0; i < images.count; i++) {
         UIImage *image = images[i];
+        CGImageRef cgImage = image.CGImage;
+        if (!cgImage) {
+            continue;
+        }
         NSDictionary *frameProperties = @{(__bridge NSString *)kCGImagePropertyGIFDictionary : @{(__bridge NSString *)kCGImagePropertyGIFDelayTime : @(frameDuration)}};
-        CGImageDestinationAddImage(destination, image.CGImage, (__bridge CFDictionaryRef)frameProperties);
+        CGImageDestinationAddImage(destination, cgImage, (__bridge CFDictionaryRef)frameProperties);
         if (progressBlock) {
             progressBlock((float)(i + 1) / images.count);
         }

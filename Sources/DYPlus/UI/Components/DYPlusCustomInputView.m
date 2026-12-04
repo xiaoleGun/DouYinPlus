@@ -1,26 +1,29 @@
 #import "UI/Components/DYPlusCustomInputView.h"
 #import "Services/Media/DYPlusManager.h"
 #import "Core/UI/DYPlusTheme.h"
+#import "Core/UI/DYPlusUIContext.h"
 
 @implementation DYPlusCustomInputView
 
 - (instancetype)initWithTitle:(NSString *)title defaultText:(nullable NSString *)defaultText placeholder:(nullable NSString *)placeholder {
-    if (self = [super initWithFrame:UIScreen.mainScreen.bounds]) {
+    if (self = [super initWithFrame:DYPlusActiveWindowBounds()]) {
         self.defaultText = defaultText;
         self.placeholderText = placeholder;
         self.backgroundColor = DYPlusThemeBackgroundColor();
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         
         BOOL isDarkMode = DYPlusThemeIsDark();
         
         self.blurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:DYPlusThemeBlurStyle()]];
         self.blurView.frame = self.bounds;
+        self.blurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         self.blurView.alpha = DYPlusThemeBlurAlpha();
         [self addSubview:self.blurView];
         
         // 创建内容视图 - 根据模式设置背景色
         self.contentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 180)];
-        CGFloat screenHeight = UIScreen.mainScreen.bounds.size.height;
-        self.contentView.center = CGPointMake(self.frame.size.width / 2, screenHeight / 3);
+        CGFloat containerHeight = self.bounds.size.height;
+        self.contentView.center = CGPointMake(CGRectGetMidX(self.bounds), containerHeight / 3);
         self.originalFrame = self.contentView.frame;
         self.contentView.backgroundColor = DYPlusThemeSurfaceColor();
         self.contentView.layer.cornerRadius = 12;
@@ -123,8 +126,7 @@
     CGSize keyboardSize = [[info objectForKey:UIKeyboardFrameEndUserInfoKey] CGRectValue].size;
     CGFloat keyboardHeight = keyboardSize.height;
     
-    CGRect screenBounds = [UIScreen mainScreen].bounds;
-    CGFloat screenHeight = screenBounds.size.height;
+    CGFloat screenHeight = CGRectGetHeight(self.bounds) > 0 ? CGRectGetHeight(self.bounds) : CGRectGetHeight(DYPlusActiveWindowBounds());
 
     CGFloat contentViewBottom = self.contentView.frame.origin.y + self.contentView.frame.size.height;
     CGFloat bottomDistance = screenHeight - contentViewBottom;
@@ -147,7 +149,16 @@
 }
 
 - (void)show {
-    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
+    if (!window) {
+        return;
+    }
+    self.frame = window.bounds;
+    self.blurView.frame = self.bounds;
+    CGPoint center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetHeight(self.bounds) / 3.0);
+    self.contentView.center = center;
+    CGSize contentSize = self.contentView.bounds.size;
+    self.originalFrame = CGRectMake(center.x - contentSize.width * 0.5, center.y - contentSize.height * 0.5, contentSize.width, contentSize.height);
     [window addSubview:self];
     
     [UIView animateWithDuration:0.12 animations:^{

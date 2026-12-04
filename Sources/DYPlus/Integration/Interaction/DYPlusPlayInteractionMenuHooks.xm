@@ -2721,6 +2721,7 @@
     }
 }
 
+%new
 - (BOOL)isViewContainsButton:(UIView *)view button:(UIButton *)button {
     for (UIView *subview in view.subviews) {
         if (subview == button) return YES;

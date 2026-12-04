@@ -11,7 +11,7 @@
 //
 //  · 两块玻璃都做成抖音底栏的【子视图】。显隐、透明度、位置、生命周期由 UIKit 沿视图树
 //    继承，无需任何同步代码，也就不会出现「抖音不布局就不更新」。驱动点放在抖音底栏自己的
-//    layoutSubviews，冷启动首帧即可挂上。唯一继承不到的是深浅色，见 DYYYGlassApplyStyle。
+//    layoutSubviews，冷启动首帧即可挂上。Clear 的前景对比度通过 UIKit 兼容桥交给合成器。
 //
 
 #import "Features/Glass/DYPlusGlassTabBar.h"
@@ -19,14 +19,14 @@
 #import "Features/Live/DYPlusLiveBottomAvoidance.h"
 #import "Integration/Headers/DYPlusAwemeHeaders.h"
 #import "Core/UI/DYPlusGlass.h"
-#import "Core/Utilities/DYPlusUtils.h"
-#import "Core/Utilities/DYPlusUtils.h"
-#import "Core/Utilities/DYPlusUtils.h"
+#import "Core/UI/DYPlusTheme.h"
+#import "Core/UI/DYPlusUIContext.h"
 #import "Core/Utilities/DYPlusUtils.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <objc/message.h>
+#import "Diagnostics/DYPlusUILog.h"
 #import <objc/runtime.h>
 
 // 依赖的抖音/UIKit 私有符号集中在此，抖音改名时只改这里。
@@ -60,8 +60,8 @@ static __weak AWENormalModeTabBar *gDouyinBar = nil;
 // 已挂上深浅色监听的场景，避免重复注册。
 static __weak UIWindowScene *gObservedScene = nil;
 
-// 拍摄圆键及其内容。
-static UIVisualEffectView *gPlusKey = nil;
+// 独立拍摄动作按钮及其内容，不叠加第二层玻璃。
+static UIView *gPlusKey = nil;
 static UIImageView *gPlusIcon = nil;
 static UIButton *gPlusHit = nil;
 // 抖音的拍摄按钮；被其他插件移除时为 nil，圆键随之隐藏。
@@ -73,7 +73,7 @@ UITabBar *DYPlusGlassTabBarCurrent(void) {
     return gBar;
 }
 
-UIVisualEffectView *DYPlusGlassPlusKeyCurrent(void) {
+UIView *DYPlusGlassPlusKeyCurrent(void) {
     return gPlusKey;
 }
 
@@ -120,135 +120,367 @@ static BOOL DYPlusGlassTabBarEnabled(void) {
     return DYPlusGlassOSAvailable() && DYPlusPrefBool(DYPlusKeyGlassTabBar);
 }
 
-static BOOL DYPlusGlassTabBarUsesClear(void) {
-    return DYPlusGlassOSAvailable() && DYPlusPrefBool(DYPlusKeyGlassTabBarClear);
+// 唯一材质恢复为原来用于深色媒体页的 Clear。系统没有公开的 Clear/Tinted 查询 API；
+// 仅在 UIKit 的原生色调偏好可读时使用兼容桥，读不到时保留 Clear。
+static CGFloat gGlassSystemTintAmount;
+static BOOL gGlassSystemTintReadable;
+static id gInstalledClearEffect;
+static __weak UIView *gInstalledClearPlatter;
+static CGFloat gInstalledSystemTint=-1;
+static BOOL gInstalledAdaptiveForeground;
+static BOOL gAdaptiveArgumentIsChar;
+static BOOL DYPlusGlassInstallPlatterHook(UIView *platter);
+static BOOL gPlatterSetterHookInstalled;
+static char kForegroundBaseImage, kForegroundTintCache;
+static NSUInteger gTabImageWrites;
+static void DYPlusGlassSyncForegroundSamples(UIView *platter);
+static void DYPlusGlassRemoveForegroundSamples(void);
+static NSString *DYPlusGlassForegroundStatus(void);
+static UIView *DYPlusGlassFindPlatter(UIView *root);
+
+// 公开 Clear 不启用 Regular 的背景自适应。保留 Clear 的折射/透明度，只启用
+// UIKit 原生 glass 对象的 adaptive 内容；不采集视频像素、不逐帧赋色、不增加玻璃层。
+// 两个接口均为私有兼容入口，集中探测；缺失时仍保留 Clear 的亮色前景兜底。
+@interface UIGlassEffect (DYPlusAdaptiveForegroundBridge)
+- (id)glass;
+@end
+
+static BOOL DYPlusGlassAdaptiveForegroundAvailable(void) API_AVAILABLE(ios(26.0)) {
+    static BOOL available;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (![UIGlassEffect instancesRespondToSelector:@selector(glass)]) return;
+        id glass=DYPlusGlassValue([UIGlassEffect effectWithStyle:UIGlassEffectStyleClear],@"glass");
+        NSMethodSignature *signature=[glass methodSignatureForSelector:NSSelectorFromString(@"setAdaptive:")];
+        const char *argument=signature.numberOfArguments==3 ? [signature getArgumentTypeAtIndex:2] : "";
+        gAdaptiveArgumentIsChar=strcmp(argument,@encode(signed char))==0;
+        available=signature && signature.numberOfArguments==3 && strcmp(signature.methodReturnType,@encode(void))==0
+            && (strcmp(argument,@encode(BOOL))==0 || gAdaptiveArgumentIsChar);
+    });
+    return available;
 }
 
-#pragma mark - 材质
+API_AVAILABLE(ios(26.0))
+@interface DYPlusAdaptiveClearEffect : UIGlassEffect
+@end
 
-// 胶囊与拍摄圆键共用。档位跟「清透玻璃」开关走：关＝系统默认磨砂，开＝Clear。
-//
-// 深色档两种材质认的不是同一条：Clear 对 overrideUserInterfaceStyle 不敏感、只认染色
-// （实测中位亮度 136.6 → 99.8；改用 override 是 157.9，等于没压暗），Regular 归 override 管，
-// 再叠一层染色会压暗两次。所以染色只给 Clear。
-static UIGlassEffect *DYPlusGlassMakeGlassEffect(UIUserInterfaceStyle style, BOOL interactive)
-    API_AVAILABLE(ios(26.0)) {
-    return DYPlusGlassMakeEffect(DYPlusGlassTabBarUsesClear(), style, interactive);
+@implementation DYPlusAdaptiveClearEffect
+- (id)glass {
+    id glass=[super glass];
+    SEL selector=NSSelectorFromString(@"setAdaptive:");
+    // 旧 UIKit 的 ObjC BOOL 编码可为 c；分别使用实际 ABI，不把未知参数当 BOOL。
+    if ([glass respondsToSelector:selector]) {
+        if (gAdaptiveArgumentIsChar) ((void (*)(id,SEL,signed char))objc_msgSend)(glass,selector,1);
+        else ((void (*)(id,SEL,BOOL))objc_msgSend)(glass,selector,YES);
+    }
+    return glass;
+}
+@end
+
+static void DYPlusGlassReadSystemTint(void) {
+    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("UIViewGlassTintAmount"),CFSTR("com.apple.UIKit")));
+    gGlassSystemTintReadable=[value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]);
+    gGlassSystemTintAmount=gGlassSystemTintReadable ? MIN(1,MAX(0,[value doubleValue])) : 0;
 }
 
-// 悬浮胶囊的材质由 _UITabBarItemPlatterView 自己持有的 glassEffect 决定——
-// UITabBarAppearance.backgroundEffect 是悬浮布局之前的旧 API，floating provider 根本不读它
-// （实测出厂态 / Regular / Clear 三者渲染逐像素相同，均为 9.x% 细节保留）。改写这个属性才
-// 拿得到清透，且原生透镜、长按拖动、角标完全不受影响：细节保留 5.9% → 26.8%，
-// 与自建 Clear（31.4%）、Apple 的 clearGlassButtonConfiguration（29.8%）同档。
-//
-// 两条纪律：
-// · glassEffect 是 UIKit 内部属性，iOS 大版本可能改名。首次读不到就永久放弃，此后整段不进入
-//   （逐帧路径上反复 @try/@catch 既慢又吵），底栏保持系统默认磨砂，功能不受影响。
-// · 只还原自己改过的：首次接管前把原厂那只存在 platter 上，关开关时原样放回。
-static NSString *const kDYPlusPlatterGlassKey = @"glassEffect";
-static char kDYPlusPlatterOriginalGlassKey;
-static BOOL gPlatterGlassProbed = NO;
-static BOOL gPlatterGlassSupported = NO;
-// glassEffect 是 copy 属性（实测回读指针 != 写入指针），所以记的是 platter 存下的那只【副本】。
-// 弱引用：platter 换掉它、或 platter 本身销毁，这里都会变，正好当作「需要重装」的信号。
-static __weak id gPlatterGlassInstalled = nil;
-static UIUserInterfaceStyle gPlatterGlassStyle = UIUserInterfaceStyleUnspecified;
+static UIGlassEffect *DYPlusGlassTabClearEffect(BOOL interactive) API_AVAILABLE(ios(26.0)) {
+    UIGlassEffect *effect=DYPlusGlassAdaptiveForegroundAvailable()
+        ? [DYPlusAdaptiveClearEffect effectWithStyle:UIGlassEffectStyleClear]
+        : [UIGlassEffect effectWithStyle:UIGlassEffectStyleClear];
+    effect.interactive=interactive;
+    // 自适应内容不再需要固定白字的压暗底；压暗会降低灰色视频上黑字的对比。
+    // 默认完全使用 Clear 原色；系统色调兼容采用中性灰，避免额外强制深色。
+    effect.tintColor=DYPlusGlassAdaptiveForegroundAvailable()
+        ? (gGlassSystemTintAmount>0 ? [UIColor colorWithWhite:0.5 alpha:0.30*gGlassSystemTintAmount] : nil)
+        : [UIColor colorWithWhite:0 alpha:0.30+0.30*gGlassSystemTintAmount];
+    return effect;
+}
 
-static void DYPlusGlassApplyPlatterGlass(UIView *platter, UIUserInterfaceStyle style)
-    API_AVAILABLE(ios(26.0)) {
-    if (!platter || (gPlatterGlassProbed && !gPlatterGlassSupported)) return;
+static id DYPlusGlassEffectForOwnedPlatter(UIView *platter,id effect) API_AVAILABLE(ios(26.0)) {
+    if (!gBar || ![platter isDescendantOfView:gBar] || ![effect isKindOfClass:UIGlassEffect.class]
+        || [effect isKindOfClass:DYPlusAdaptiveClearEffect.class]) return effect;
+    // UIKit 后续重新生成的普通 Clear 不含插件的 adaptive 内容。
+    // 在所属 platter 的原生写入点补齐，覆盖布局完成后的延迟材质更新。
+    return DYPlusGlassTabClearEffect(((UIGlassEffect *)effect).interactive);
+}
 
-    id current = nil;
+static BOOL DYPlusGlassApplyClearMaterial(UIView *platter) API_AVAILABLE(ios(26.0)) {
+    if (!platter) return NO;
+    DYPlusGlassInstallPlatterHook(platter);
+    id current=DYPlusGlassValue(platter,@"glassEffect");
+    if (![current isKindOfClass:UIGlassEffect.class]) return NO;
+    // 原生 getter 每次都可能返回新的归一化 effect。比较值与 platter 所有权，避免
+    // 每次宿主布局都重新提交玻璃、重启前景过渡；不按临时对象地址判断变化。
+    if (platter==gInstalledClearPlatter && [current isEqual:gInstalledClearEffect]
+        && fabs(gInstalledSystemTint-gGlassSystemTintAmount)<0.001) return NO;
+    BOOL interactive=[current isKindOfClass:UIGlassEffect.class] ? ((UIGlassEffect *)current).interactive : YES;
     @try {
-        current = [platter valueForKey:kDYPlusPlatterGlassKey];
-    } @catch (__unused NSException *exception) {
-        gPlatterGlassProbed = YES;      // 属性不在，永久放弃
-        gPlatterGlassSupported = NO;
-        return;
-    }
-    gPlatterGlassProbed = YES;
-    gPlatterGlassSupported = YES;
-
-    BOOL patched = current && current == gPlatterGlassInstalled;
-
-    if (!DYPlusGlassTabBarUsesClear()) {
-        if (!patched) return;                       // 没接管过，无需还原
-        id original = objc_getAssociatedObject(platter, &kDYPlusPlatterOriginalGlassKey);
-        @try {
-            [platter setValue:(original == NSNull.null ? nil : original)
-                       forKey:kDYPlusPlatterGlassKey];
-        } @catch (__unused NSException *exception) {}
-        gPlatterGlassInstalled = nil;
-        gPlatterGlassStyle = UIUserInterfaceStyleUnspecified;
-        [platter setNeedsLayout];
-        return;
-    }
-
-    // 装的还是我们那只、档位也没变，就什么都不做。逐帧无脑重写会打断系统的呈现过渡。
-    if (patched && style == gPlatterGlassStyle) return;
-
-    if (!objc_getAssociatedObject(platter, &kDYPlusPlatterOriginalGlassKey)) {
-        objc_setAssociatedObject(platter, &kDYPlusPlatterOriginalGlassKey, current ?: NSNull.null,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    // interactive 照抄现有那只。UIKit 给 platter 的原厂配置就是 interactive=YES，整块胶囊的
-    // 按压/触摸/高亮动效全从它来；写死 NO 会把这些动效一并抹掉（beta23 踩过）。
-    BOOL interactive = [current isKindOfClass:UIGlassEffect.class]
-        ? ((UIGlassEffect *)current).interactive : YES;
-    @try {
-        [platter setValue:DYPlusGlassMakeGlassEffect(style, interactive) forKey:kDYPlusPlatterGlassKey];
-        gPlatterGlassInstalled = [platter valueForKey:kDYPlusPlatterGlassKey];
-    } @catch (__unused NSException *exception) {
-        gPlatterGlassSupported = NO;
-        return;
-    }
-    gPlatterGlassStyle = style;
-    [platter setNeedsLayout];
+        UIGlassEffect *effect=DYPlusGlassTabClearEffect(interactive);
+        [platter setValue:effect forKey:@"glassEffect"];
+        gInstalledClearEffect=[platter valueForKey:@"glassEffect"];
+        gInstalledClearPlatter=platter;
+        // platter 会把 effect 归一化为 UIGlassEffect；已交付的 native glass 保留 adaptive。
+        // 不通过 getter 返回对象的类名判断桥是否启用。
+        gInstalledAdaptiveForeground=[effect isKindOfClass:DYPlusAdaptiveClearEffect.class];
+        gInstalledSystemTint=gGlassSystemTintAmount;
+        return YES;
+    } @catch (__unused NSException *exception) { return NO; }
 }
 
 NSString *DYPlusGlassPlatterGlassStatus(void) {
-    if (!gPlatterGlassProbed) return @"未尝试（功能关闭或 platter 尚未建立）";
-    if (!gPlatterGlassSupported) return @"属性不存在，已放弃——保持系统默认磨砂";
-    if (!DYPlusGlassTabBarUsesClear()) return @"清透开关关闭 · 系统默认磨砂";
-    id installed = gPlatterGlassInstalled;
-    if (!installed) return @"清透开关开启但尚未装上，下一次布局补";
-    UIColor *tint = DYPlusGlassTintForStyle(gPlatterGlassStyle);
-    Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
-    BOOL interactive = glassEffectClass && [installed isKindOfClass:glassEffectClass]
-        && [[installed valueForKey:@"interactive"] boolValue];
-    return [NSString stringWithFormat:@"已改写 · Clear · interactive=%@ · 染色 %@",
-            interactive ? @"YES" : @"NO", tint ? tint.description : @"(nil，浅色档)"];
+    if (!gPlatter) return @"玻璃尚未建立";
+    if (!gInstalledClearEffect || gPlatter!=gInstalledClearPlatter) return @"Clear 接口不可用，保持 UIKit 原生材质";
+    NSString *foreground=DYPlusGlassForegroundStatus() ?: (gInstalledAdaptiveForeground
+        ? (gPlatterSetterHookInstalled ? @"原生背景自适应前景 · 布局回写已保护" : @"原生背景自适应前景 · 回写接口不可用")
+        : @"自适应接口不可用，亮色前景兜底");
+    NSString *tone=gGlassSystemTintReadable ? @"UIKit 系统色调兼容" : @"系统色调偏好不可读，保持默认清透";
+    return [NSString stringWithFormat:@"Clear · %@ · %@",foreground,tone];
 }
 
 #pragma mark - 深浅色
 
-// 深浅色是唯一不能靠继承拿到的东西：抖音把 window.overrideUserInterfaceStyle 钉死为浅色
-// （beta3 探针逐级实证），它的深色模式是自己换肤画出来的，压根不进 UIKit 的 trait，
-// 所以沿视图树继承到的永远是浅色。
-//
-// UIWindowScene 的 trait 由系统直接下发，而 overrideUserInterfaceStyle 只存在于
-// UIView / UIViewController / UIWindow 上——抖音没有 API 能盖住场景那一层，取它即得真值。
-//
-// 评论面板的玻璃同源，见 DYYYCommentGlass.xm 的 DYYYApplyGlassStyle。
-//
-// override 与染色分工明确：override 只管内容着色（标题模板图、拍摄图标靠 trait 取色），
-// 玻璃材质归染色管——Clear 对 override 不敏感，实测给 platter 加 override 深色后中位亮度
-// 157.9，等于没压暗；换成染色黑 30% 才是 99.8。
-static UIUserInterfaceStyle gGlassStyle = UIUserInterfaceStyleUnspecified;
+// Core Animation 在合成器内统计真实后景亮度；不截屏、不读取视频帧。
+// 每个按钮使用隐藏的 capture-only layer，在实际字形两侧采样最终材质，避免文字颜色反馈。
+@interface DYPlusTabForegroundSampler : NSObject <CALayerDelegate>
+@property(nonatomic,weak) UITabBar *bar;
+@property(nonatomic,weak) UITabBarItem *item;
+@property(nonatomic,strong) CALayer *probe;
+@property(nonatomic,strong) CALayer *secondProbe;
+@property(nonatomic) CGFloat luma;
+@property(nonatomic) CGFloat secondLuma;
+@property(nonatomic) CGFloat tone;
+@property(nonatomic) BOOL hasTone;
+@property(nonatomic) BOOL lightText;
+@property(nonatomic) BOOL protectedContent;
+@property(nonatomic) BOOL secondProtected;
+@property(nonatomic) BOOL pendingApply;
+@property(nonatomic,weak) UIImageView *glyph;
+@property(nonatomic) CFTimeInterval lastLog;
+@property(nonatomic) CFTimeInterval candidateSince;
+@property(nonatomic) BOOL candidateLight;
+@property(nonatomic) CFTimeInterval lastPaint;
+@property(nonatomic) NSUInteger sampleCount;
+@property(nonatomic) NSUInteger paintCount;
+- (void)applyLuma;
+- (void)scheduleApply;
+@end
+static NSArray<DYPlusTabForegroundSampler *> *gForegroundSamples;
 
-static void DYPlusGlassApplyStyle(UIUserInterfaceStyle style) API_AVAILABLE(ios(26.0)) {
-    if (style == UIUserInterfaceStyleUnspecified || style == gGlassStyle) return;
-    gGlassStyle = style;
+static NSString *DYPlusGlassForegroundStatus(void) {
+    if (!gForegroundSamples.count) return nil;
+    NSUInteger ready=0;
+    for (DYPlusTabForegroundSampler *sample in gForegroundSamples) if (sample.hasTone && !sample.protectedContent && !sample.secondProtected) ready++;
+    return [NSString stringWithFormat:@"原生后景亮度 · %lu/%lu 项已更新",(unsigned long)ready,(unsigned long)gForegroundSamples.count];
+}
 
-    if (gBar) gBar.overrideUserInterfaceStyle = style;
-    if (gPlusKey) {
-        gPlusKey.overrideUserInterfaceStyle = style;
-        gPlusKey.effect = DYPlusGlassMakeGlassEffect(style, YES);
+static BOOL DYPlusGlassLumaAvailable(void) {
+    static BOOL available;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls=NSClassFromString(@"CABackdropLayer");
+        if (!cls || ![cls isSubclassOfClass:CALayer.class]) return;
+        for (NSString *name in @[@"setCaptureOnly:",@"setTracksLuma:",@"setTracksLumaWhileHidden:",@"setLumaUpdateRate:"]) {
+            NSMethodSignature *signature=[cls instanceMethodSignatureForSelector:NSSelectorFromString(name)];
+            if (signature.numberOfArguments!=3 || strcmp(signature.methodReturnType,@encode(void))) return;
+            const char *argument=[signature getArgumentTypeAtIndex:2];
+            BOOL valid=[name isEqualToString:@"setLumaUpdateRate:"] ? strcmp(argument,@encode(double))==0
+                : (strcmp(argument,@encode(BOOL))==0 || strcmp(argument,@encode(signed char))==0);
+            if (!valid) return;
+        }
+        available=YES;
+    });
+    return available;
+}
+
+static UIImageView *DYPlusGlassItemGlyph(UITabBarItem *item) {
+    UIView *root=DYPlusGlassValue(item,@"view");
+    if (![root isKindOfClass:UIView.class] || ![root isDescendantOfView:gBar]) return nil;
+    NSMutableArray *pending=[NSMutableArray arrayWithObject:root];NSUInteger budget=40;
+    while (pending.count && budget--) {
+        UIView *view=pending.lastObject;[pending removeLastObject];
+        if (view.hidden || view.alpha<0.01 || [NSStringFromClass(view.class) containsString:@"Badge"]) continue;
+        if ([view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image
+            && view.bounds.size.width>=10 && view.bounds.size.height>=10) return (id)view;
+        [pending addObjectsFromArray:view.subviews];
     }
-    // platter 的玻璃在下一次布局里跟着重写；trait 变化未必伴随布局，主动踢一次。
-    [gDouyinBar setNeedsLayout];
+    return nil;
+}
+
+static void DYPlusGlassPaintItem(UITabBarItem *item, CGFloat tone) {
+    UIImage *base=objc_getAssociatedObject(item,&kForegroundBaseImage);
+    if (!base) {base=item.image;objc_setAssociatedObject(item,&kForegroundBaseImage,base,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+    if (!base) return;
+    NSUInteger activity=DYPlusUILogBeginActivity("tab.paint");
+    @try {
+        NSMutableDictionary *cache=objc_getAssociatedObject(item,&kForegroundTintCache);
+        if (cache[@"source"]!=base) {cache=[@{@"source":base} mutableCopy];objc_setAssociatedObject(item,&kForegroundTintCache,cache,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+        UIImage *image=cache[@(tone)];
+        if (!image) {
+            CGFloat alpha=item.tag==kDYPlusPlusItemKind ? 0.65 : 1;
+            image=[base imageWithTintColor:[UIColor colorWithWhite:tone alpha:alpha] renderingMode:UIImageRenderingModeAlwaysOriginal];
+            cache[@(tone)]=image;
+        }
+        if (item.image==image && item.selectedImage==image) return;
+        UIImageView *glyph=DYPlusGlassItemGlyph(item);
+        item.image=image;item.selectedImage=image;gTabImageWrites++;
+        if (glyph.window && !UIAccessibilityIsReduceMotionEnabled()) {
+            CATransition *fade=[CATransition animation];fade.type=kCATransitionFade;fade.duration=0.18;
+            fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [glyph.layer addAnimation:fade forKey:@"transition"];
+        }
+    } @finally {DYPlusUILogEndActivity(activity);}
+}
+
+static BOOL gContrastBatchPending;
+static CFTimeInterval gContrastLastBatch;
+static void DYPlusGlassQueueContrastBatch(void) {
+    if (gContrastBatchPending || !NSThread.isMainThread) return;
+    gContrastBatchPending=YES;
+    // 同一时间窗合并两侧及全部按钮的回调，避免旧/新样本在几毫秒内交替着色。
+    NSTimeInterval delay=MAX(0.05,0.125-(CACurrentMediaTime()-gContrastLastBatch));
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(NSEC_PER_SEC*delay)),dispatch_get_main_queue(),^{
+        gContrastBatchPending=NO;gContrastLastBatch=CACurrentMediaTime();
+        for (DYPlusTabForegroundSampler *sample in gForegroundSamples) {
+            if (!sample.pendingApply) continue;
+            sample.pendingApply=NO;
+            if (sample.probe.delegate==sample) [sample applyLuma];
+        }
+    });
+}
+
+@implementation DYPlusTabForegroundSampler
+- (void)scheduleApply {
+    self.pendingApply=YES;DYPlusGlassQueueContrastBatch();
+}
+- (void)applyLuma {
+    UITabBar *bar=self.bar;UITabBarItem *item=self.item;
+    if (!bar.window || !item || ![bar.items containsObject:item] || self.protectedContent || self.secondProtected
+        || (!isfinite(self.luma) && !isfinite(self.secondLuma))) return;
+    for (UIView *view=bar;view;view=view.superview) if (view.hidden || view.alpha<0.01) return;
+    CGFloat first=isfinite(self.luma)?self.luma:self.secondLuma;
+    CGFloat second=isfinite(self.secondLuma)?self.secondLuma:first;
+    CGFloat values[]={MIN(1,MAX(0,first)),MIN(1,MAX(0,second))};
+    CGFloat white=CGFLOAT_MAX,black=CGFLOAT_MAX;
+    for (NSUInteger i=0;i<2;i++) {
+        CGFloat value=values[i],linear=value<=0.04045?value/12.92:pow((value+0.055)/1.055,2.4);
+        white=MIN(white,1.05/(linear+0.05));black=MIN(black,(linear+0.05)/0.05);
+    }
+    BOOL wanted=white>black;
+    // 亮暗混杂且两种颜色都不理想时保持当前方向，不用平均值频繁翻转。
+    if (self.hasTone && MAX(white,black)<MIN(white,black)*1.15) wanted=self.lightText;
+    CGFloat tone=wanted?0.96:0.06;CFTimeInterval now=CACurrentMediaTime();
+    if (now-self.lastLog>2) {
+        self.lastLog=now;
+        DYPlusUILogEvent(@"tab_contrast",@{@"index":@([bar.items indexOfObject:item]),@"selected":@(bar.selectedItem==item),
+            @"luma":@(self.luma),@"second":@(second),@"requested_tone":@(tone),@"tone":@(self.hasTone?self.tone:1),
+            @"samples":@(self.sampleCount),@"paints":@(self.paintCount),@"total_image_writes":@(gTabImageWrites),@"probe":NSStringFromCGRect(self.probe.frame)});
+    }
+    if (self.hasTone && self.lightText==wanted) {self.candidateSince=0;return;}
+    if (self.hasTone) {
+        if (self.candidateSince<=0 || self.candidateLight!=wanted) {self.candidateSince=now;self.candidateLight=wanted;}
+        CGFloat currentContrast=self.lightText?white:black;
+        if (now-self.lastPaint<0.30 || (currentContrast>=2 && now-self.candidateSince<0.20)) {[self scheduleApply];return;}
+    }
+    self.hasTone=YES;self.lightText=wanted;self.tone=tone;self.lastPaint=now;self.paintCount++;self.candidateSince=0;
+    DYPlusGlassPaintItem(item,tone);
+}
+- (void)backdropLayer:(CALayer *)layer didChangeLuma:(double)luma {
+    if (layer!=self.probe && layer!=self.secondProbe) return;
+    if (!NSThread.isMainThread) {__weak DYPlusTabForegroundSampler *weakSelf=self;dispatch_async(dispatch_get_main_queue(),^{[weakSelf backdropLayer:layer didChangeLuma:luma];});return;}
+    self.sampleCount++;
+    if (layer==self.probe) self.luma=luma;else self.secondLuma=luma;
+    [self scheduleApply];
+}
+- (void)backdropLayer:(CALayer *)layer didSampleProtectedLuma:(BOOL)protectedContent {
+    if (layer!=self.probe && layer!=self.secondProbe) return;
+    if (!NSThread.isMainThread) {__weak DYPlusTabForegroundSampler *weakSelf=self;dispatch_async(dispatch_get_main_queue(),^{[weakSelf backdropLayer:layer didSampleProtectedLuma:protectedContent];});return;}
+    if (layer==self.probe) self.protectedContent=protectedContent;else self.secondProtected=protectedContent;
+    if (!protectedContent) [self scheduleApply];
+}
+@end
+
+static void DYPlusGlassRemoveForegroundSamples(void) {
+    for (DYPlusTabForegroundSampler *sample in gForegroundSamples) {
+        sample.probe.delegate=nil;[sample.probe removeFromSuperlayer];
+        sample.secondProbe.delegate=nil;[sample.secondProbe removeFromSuperlayer];
+    }
+    gForegroundSamples=nil;
+}
+
+static void DYPlusGlassSyncForegroundSamples(UIView *platter) {
+    if (!platter || !gBar.items.count || !DYPlusGlassLumaAvailable()) return;
+    BOOL rebuild=gForegroundSamples.count!=gBar.items.count;
+    if (!rebuild) for (NSUInteger i=0;i<gBar.items.count;i++) if (gForegroundSamples[i].item!=gBar.items[i]) {rebuild=YES;break;}
+    if (rebuild) {
+        DYPlusGlassRemoveForegroundSamples();NSMutableArray *samples=[NSMutableArray array];
+        for (UITabBarItem *item in gBar.items) {
+            DYPlusTabForegroundSampler *sample=[DYPlusTabForegroundSampler new];sample.item=item;sample.bar=gBar;sample.luma=NAN;sample.secondLuma=NAN;
+            sample.probe=[NSClassFromString(@"CABackdropLayer") layer];sample.secondProbe=[NSClassFromString(@"CABackdropLayer") layer];
+            for (CALayer *probe in @[sample.probe,sample.secondProbe]) {
+                probe.delegate=sample;[probe setValue:@YES forKey:@"captureOnly"];
+                [probe setValue:@YES forKey:@"tracksLuma"];[probe setValue:@YES forKey:@"tracksLumaWhileHidden"];
+                [probe setValue:@0.125 forKey:@"lumaUpdateRate"];probe.hidden=YES;
+            }
+            [samples addObject:sample];DYPlusGlassPaintItem(item,1);
+        }
+        gForegroundSamples=samples;
+    }
+    CGFloat slot=platter.bounds.size.width/gBar.items.count;
+    for (NSUInteger i=0;i<gForegroundSamples.count;i++) {
+        DYPlusTabForegroundSampler *sample=gForegroundSamples[i];
+        UIImageView *glyph=DYPlusGlassItemGlyph(sample.item);sample.glyph=glyph;
+        CGRect fallback=CGRectMake(platter.bounds.origin.x+i*slot+8,platter.bounds.origin.y+platter.bounds.size.height*0.79,MAX(1,slot-16),3);
+        CGRect frame=glyph ? [glyph convertRect:glyph.bounds toView:gBar] : [platter convertRect:fallback toView:gBar];
+        // 捕获最终玻璃/选中胶囊，取文字左右两条空白带，避开文字本身的反馈。
+        CGRect left=glyph ? CGRectMake(CGRectGetMinX(frame)-4,frame.origin.y+2,2,MAX(1,frame.size.height-4)) : frame;
+        CGRect right=glyph ? CGRectMake(CGRectGetMaxX(frame)+2,frame.origin.y+2,2,MAX(1,frame.size.height-4)) : frame;
+        NSArray *probes=@[sample.probe,sample.secondProbe];CGRect frames[]={left,right};
+        BOOL geometryChanged=NO;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        for (NSUInteger j=0;j<2;j++) {
+            CALayer *probe=probes[j];
+            if (probe.superlayer!=gBar.layer) {
+                [probe removeFromSuperlayer];[gBar.layer addSublayer:probe];geometryChanged=YES;
+            }
+            if (!CGRectEqualToRect(probe.frame,frames[j])) {probe.frame=frames[j];geometryChanged=YES;}
+        }
+        [CATransaction commit];
+        if (geometryChanged) {
+            // 原生只在亮度变化时回调；坐标更新后若亮度相同，不可清掉最后的有效样本。
+            DYPlusUILogEvent(@"tab_probe",@{@"index":@(i),@"glyph":glyph ? NSStringFromClass(glyph.class) : @"unresolved",@"left":NSStringFromCGRect(left),@"right":NSStringFromCGRect(right)});
+        }
+        [sample scheduleApply]; // 脱离布局/合成回调后使用最新亮度，避免同步改写 UITabBarItem。
+    }
+}
+
+static void DYPlusGlassConfigureForeground(UITabBar *bar) API_AVAILABLE(ios(26.0)) {
+    // 原生亮度回调可用时，Original 图像负责对比度；语义色仅用于接口缺失时的模板回退。
+    // 不提供 backgroundEffect/backgroundColor，否则会干扰系统的背景适配。
+    UIColor *foreground=DYPlusGlassAdaptiveForegroundAvailable() ? UIColor.labelColor : UIColor.whiteColor;
+    UITabBarAppearance *appearance = [bar.standardAppearance copy];
+    for (UITabBarItemAppearance *items in @[appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance]) {
+        items.normal.iconColor = foreground;
+        items.selected.iconColor = foreground;
+        items.disabled.iconColor = [foreground colorWithAlphaComponent:0.65];
+    }
+    bar.standardAppearance = appearance;
+    bar.scrollEdgeAppearance = appearance;
+    bar.tintColor = foreground;
+    bar.unselectedItemTintColor = foreground;
+}
+
+static void DYPlusGlassApplyStyle(__unused UIUserInterfaceStyle style) API_AVAILABLE(ios(26.0)) {
+    UIUserInterfaceStyle foregroundStyle=DYPlusGlassAdaptiveForegroundAvailable()
+        ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleDark;
+    if (gBar.overrideUserInterfaceStyle != foregroundStyle) {
+        gBar.overrideUserInterfaceStyle = foregroundStyle;
+        [gBar updateTraitsIfNeeded];
+    }
+    if (gPlusKey.overrideUserInterfaceStyle != foregroundStyle) {
+        gPlusKey.overrideUserInterfaceStyle = foregroundStyle;
+        [gPlusKey updateTraitsIfNeeded];
+    }
 }
 
 // 挂在场景上监听，系统一切深浅色即刻改；否则只能等抖音下次布局，就是 beta3 那种「切一下页才变」。
@@ -256,9 +488,14 @@ static void DYPlusGlassObserveStyle(UIView *host) API_AVAILABLE(ios(26.0)) {
     UIWindowScene *scene = host.window.windowScene;
     if (!scene || scene == gObservedScene) return;
     gObservedScene = scene;
-    [scene registerForTraitChanges:@[ UITraitUserInterfaceStyle.class ]
+    [scene registerForTraitChanges:@[ UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class ]
                        withHandler:^(UIWindowScene *changed, __unused UITraitCollection *previous) {
-        if (gBar) DYPlusGlassApplyStyle(changed.traitCollection.userInterfaceStyle);
+        if (gBar) {
+            DYPlusGlassReadSystemTint();
+            DYPlusGlassApplyStyle(changed.traitCollection.userInterfaceStyle);
+            gInstalledClearPlatter=nil;
+            DYPlusGlassApplyClearMaterial(gPlatter);
+        }
     }];
 }
 
@@ -345,17 +582,57 @@ static UIImage *DYPlusGlassTrimTransparent(UIImage *image) {
     return result;
 }
 
-// 图标同样走模板图：抖音会随页面在白/黑两版图标间切换，只取 alpha 则两版形状一致，
-// 着色交给圆键的 trait，浅色玻璃上不会出现看不见的白图标。
+// 抖音白/黑两版图标只取 alpha，着色与所在槽位的文字共用原生亮度回调。
 static void DYPlusGlassSyncPlusIcon(UIView *button) {
     UIImage *source = DYPlusGlassPlusSourceIcon(button);
-    if (!source || source == gPlusSourceIcon) return;
-    gPlusSourceIcon = source;
-    gPlusIcon.image = [DYPlusGlassTrimTransparent(source)
-        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    if (!source) return;
+    if (source != gPlusSourceIcon) {
+        gPlusSourceIcon = source;
+        gPlusIcon.image = [DYPlusGlassTrimTransparent(source) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
+    // 图标进入与文字相同的原生玻璃内容层；外部只保留透明点击区。
+    for (UITabBarItem *item in gBar.items) {
+        if (item.tag != kDYPlusPlusItemKind) continue;
+        if (DYPlusGlassLumaAvailable()) {
+            if (objc_getAssociatedObject(item,&kForegroundBaseImage)!=gPlusIcon.image) {
+                objc_setAssociatedObject(item,&kForegroundBaseImage,gPlusIcon.image,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                CGFloat tone=1;
+                for (DYPlusTabForegroundSampler *sample in gForegroundSamples) if (sample.item==item && sample.hasTone) tone=sample.tone;
+                DYPlusGlassPaintItem(item,tone);
+            }
+        } else if (item.image != gPlusIcon.image) item.image = gPlusIcon.image;
+        gPlusIcon.hidden = item.image != nil;
+        break;
+    }
 }
 
 #pragma mark - 点击转发
+
+// 拍摄占位仅占几何槽，不允许成为页面选中项（包括系统拖动选中路径）。
+@interface DYPlusNavigationTabBar : UITabBar
+@end
+@implementation DYPlusNavigationTabBar
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self!=gBar) return;
+    static BOOL pending;
+    if (pending) return;
+    pending=YES;
+    dispatch_async(dispatch_get_main_queue(),^{
+        pending=NO;
+        if (gBar==self && self.window) DYPlusGlassSyncForegroundSamples(DYPlusGlassFindPlatter(self));
+    });
+}
+- (void)setSelectedItem:(UITabBarItem *)item {
+    if (item && item.tag == kDYPlusPlusItemKind) {
+        // 重新落回当前页面，交给 UIKit 保留原生回弹动画。
+        UITabBarItem *current = self.selectedItem;
+        if (current && current.tag != kDYPlusPlusItemKind) [super setSelectedItem:current];
+        return;
+    }
+    [super setSelectedItem:item];
+}
+@end
 
 @interface DYPlusGlassTabBarProxy : NSObject <UITabBarDelegate>
 - (void)plusKeyDidTap;
@@ -378,7 +655,6 @@ static void DYPlusGlassSyncPlusIcon(UIView *button) {
     if (!controller || index == NSNotFound || index >= gItemButtons.count) return;
 
     if ([gItemKinds[index] integerValue] == kDYPlusPlusItemKind) {
-        [self plusKeyDidTap];
         NSUInteger selected = [gItemKinds indexOfObject:@((NSInteger)controller.selectedIndex)];
         if (selected != NSNotFound) tabBar.selectedItem = tabBar.items[selected];
         return;
@@ -497,9 +773,10 @@ static BOOL DYPlusGlassSyncItems(UITabBarController *controller, NSArray *button
             BOOL capture = kinds[index].integerValue == kDYPlusPlusItemKind;
             UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:nil
                                                                image:capture ? nil : DYPlusGlassTitleImage(title)
-                                                                 tag:(NSInteger)index];
+                                                                 tag:capture ? kDYPlusPlusItemKind : (NSInteger)index];
             item.enabled = !capture;
-            item.accessibilityLabel = capture ? @"拍摄" : title;
+            item.isAccessibilityElement = !capture;
+            item.accessibilityLabel = capture ? nil : title;
             [items addObject:item];
         }];
         gBar.items = items;
@@ -539,28 +816,26 @@ static void DYPlusGlassScheduleMirror(void) {
     });
 }
 
-#pragma mark - 拍摄圆键
+#pragma mark - 独立拍摄按钮
 
-// interactive 是 iOS 26 玻璃自带的触摸反馈（按压形变），不需要我们画任何东西；
-// capsuleConfiguration 作用在正方形 frame 上即为正圆。
-// 触发用铺满的透明 UIButton：touchUpInside 同时满足「轻点触发」与「长按后松手仍触发」。
-// 材质与胶囊同为 Clear（见 DYYYGlassMakeGlassEffect）——胶囊清透了圆键必须跟上，
-// 否则又是「胶囊清透、圆键磨砂」的割裂。
-static UIVisualEffectView *DYPlusGlassMakePlusKey(id target) API_AVAILABLE(ios(26.0)) {
-    UIVisualEffectView *key =
-        [[UIVisualEffectView alloc] initWithEffect:DYPlusGlassMakeGlassEffect(gGlassStyle, YES)];
-    key.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
+// 只显示宿主原图标，65% 不透明度；透明 UIButton 保留至少 44pt 命中区。
+// 拍摄仅由 touchUpInside 触发，滑动页面选中态不会触发动作或选中占位。
+static UIView *DYPlusGlassMakePlusKey(id target) {
+    UIView *key = [UIView new];
+    key.backgroundColor = UIColor.clearColor;
 
     gPlusIcon = [[UIImageView alloc] init];
     gPlusIcon.contentMode = UIViewContentModeScaleAspectFit;
     gPlusIcon.tintColor = UIColor.labelColor;
-    [key.contentView addSubview:gPlusIcon];
+    gPlusIcon.alpha = 0.65;
+    [key addSubview:gPlusIcon];
 
     gPlusHit = [UIButton buttonWithType:UIButtonTypeCustom];
     gPlusHit.accessibilityLabel = @"拍摄";
+    gPlusHit.accessibilityHint = @"打开抖音拍摄";
     [gPlusHit addTarget:target action:@selector(plusKeyDidTap)
        forControlEvents:UIControlEventTouchUpInside];
-    [key.contentView addSubview:gPlusHit];
+    [key addSubview:gPlusHit];
     return key;
 }
 
@@ -581,9 +856,9 @@ static void DYPlusGlassLayoutGlass(AWENormalModeTabBar *douyinBar) API_AVAILABLE
     [gBar layoutIfNeeded];
     UIView *platterView = DYPlusGlassFindPlatter(gBar);
     gPlatter = platterView;
-    // 找到 platter 就顺手把它的玻璃换成 Clear。放在所有提前 return 之前：
-    // 拍摄按钮被其他插件移除时下面会早退，但胶囊材质照样要生效。
-    DYPlusGlassApplyPlatterGlass(platterView, gGlassStyle);
+    DYPlusGlassApplyClearMaterial(platterView);
+    DYPlusGlassSyncForegroundSamples(platterView);
+    DYPlusSetFeedBottomOverlay(platterView ?: gBar);
 
     CGRect platter = platterView ? [platterView convertRect:platterView.bounds toView:gBar] : CGRectZero;
     BOOL measured = CGRectGetHeight(platter) > 0.0;
@@ -602,7 +877,7 @@ static void DYPlusGlassLayoutGlass(AWENormalModeTabBar *douyinBar) API_AVAILABLE
     CGFloat width = measured ? CGRectGetWidth(platter) : CGRectGetWidth(barFrame) - inset * 2.0;
     CGFloat slotWidth = width / gBar.items.count;
     CGFloat diameter = MIN(height - 12.0, slotWidth - 8.0);
-    diameter = MAX(28.0, diameter);
+    diameter = MAX(44.0, diameter);
     CGRect keyFrame = CGRectMake(inset + slotWidth * (index + 0.5) - diameter / 2.0,
                                  top + (height - diameter) / 2.0, diameter, diameter);
     if (!CGRectEqualToRect(gPlusKey.frame, keyFrame)) gPlusKey.frame = keyFrame;
@@ -643,7 +918,7 @@ static void DYPlusGlassSetDouyinContentVisible(AWENormalModeTabBar *douyinBar, N
 
 // 整个功能只在 iOS 26 及以上成立——低版本没有 UIGlassEffect，装上去只是一条没有玻璃的
 // UITabBar 盖住抖音底栏，比原生还差。故在此一处挡住，各 helper 用 API_AVAILABLE 标注。
-static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(26.0)) {
+static void DYPlusGlassUpdatePass(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(26.0)) {
     // 抖音换过底栏实例时，先把旧那条的内容还原——玻璃底栏只会跟着新实例走，
     // 旧实例的按钮若停在 opacity=0，它再次出现时就是一条空底栏。
     AWENormalModeTabBar *previousBar = gDouyinBar;
@@ -657,9 +932,15 @@ static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(
     if (!DYPlusGlassTabBarEnabled()) {
         if (!gBar) return;
         DYPlusGlassSetDouyinContentVisible(douyinBar, buttons, YES);
+        DYPlusSetFeedBottomOverlay(nil);
+        DYPlusGlassRemoveForegroundSamples();
         [gBar removeFromSuperview];
         [gPlusKey removeFromSuperview];
         gBar = nil;
+        gPlatter=nil;
+        gInstalledClearPlatter=nil;
+        gInstalledClearEffect=nil;
+        gInstalledAdaptiveForeground=NO;
         gPlusKey = nil;
         gPlusIcon = nil;
         gPlusHit = nil;
@@ -669,13 +950,10 @@ static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(
         gItemKinds = nil;
         gItemButtons = nil;
         gSignature = nil;
-        // 重新开启时材质与 platter 玻璃都要能重新装上；探测结果不复位，那是设备能力，一次为准。
-        gGlassStyle = UIUserInterfaceStyleUnspecified;
-        gPlatterGlassStyle = UIUserInterfaceStyleUnspecified;
-        gPlatterGlassInstalled = nil;
         // 玻璃底栏是可视化的落位基准，它一撤可视化必须跟着撤，否则会留下一层孤儿视图。
         DYPlusAudioVisualizerLayout(douyinBar);
         DYPlusLiveRefreshBottomAvoidance();
+        DYPlusRefreshFeedInformationOverlays();
         return;
     }
     // 场景监听不撤：handler 只在 gBar 存在时才动手，重新开启开关后照旧生效。
@@ -684,10 +962,11 @@ static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(
     if (!controller) return;
 
     if (!gBar) {
+        DYPlusGlassReadSystemTint();
         gProxy = [[DYPlusGlassTabBarProxy alloc] init];
-        // 不碰 appearance：实测出厂态与装了 Regular backgroundEffect 渲染逐像素相同，
-        // 悬浮 provider 不读这个旧 API。材质统一由 DYYYGlassApplyPlatterGlass 决定。
-        gBar = [[UITabBar alloc] initWithFrame:douyinBar.bounds];
+        // 只设置前景语义色；不改 appearance 的背景材质，材质由 platter 管理。
+        gBar = [[DYPlusNavigationTabBar alloc] initWithFrame:douyinBar.bounds];
+        DYPlusGlassConfigureForeground(gBar);
         gBar.delegate = gProxy;
         gPlusKey = DYPlusGlassMakePlusKey(gProxy);
     }
@@ -709,21 +988,109 @@ static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(
     DYPlusGlassSetDouyinContentVisible(douyinBar, buttons, NO);
     // 放在最后：可视化的环绕轮廓要用 DYYYGlassLayoutGlass 刚算完的胶囊与圆键几何。
     DYPlusAudioVisualizerLayout(douyinBar);
-    DYPlusLiveRefreshBottomAvoidance();
+}
+
+static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(26.0)) {
+    static BOOL updating;
+    if (updating || !NSThread.isMainThread) return;
+    updating=YES;NSUInteger activity=DYPlusUILogBeginActivity("tab.layout");
+    @try { DYPlusGlassUpdatePass(douyinBar); }
+    @finally { updating=NO;DYPlusUILogEndActivity(activity); }
 }
 
 #pragma mark - Hook
 
-%group DYPlusGlassTabBarHooks
+static void DYPlusGlassScheduleAvoidance(void) {
+    static BOOL pending;
+    if (pending || !NSThread.isMainThread) return;
+    pending=YES;
+    dispatch_async(dispatch_get_main_queue(),^{
+        // 执行期间也保持 pending，布局写入不能重新排入相同刷新。
+        @try {
+            DYPlusRefreshFeedInformationOverlays();
+            DYPlusLiveRefreshBottomAvoidance();
+        } @finally { pending=NO; }
+    });
+}
+
+#ifndef DYPLUS_GLASS_TABBAR_TEST
+@interface DYPlusAdaptivePlatter : UIView
+@end
+%group DYPlusAdaptivePlatterWrites
+%hook DYPlusAdaptivePlatter
+- (void)_setGlassEffect:(id)effect {
+    id adapted=effect;
+    if (@available(iOS 26.0,*)) adapted=DYPlusGlassEffectForOwnedPlatter((UIView *)self,effect);
+    %orig(adapted);
+}
+%end
+%end
+#else
+// 隔离模拟器没有 Substrate；使用同一包装函数验证真实 UIKit setter 的回写行为。
+static IMP gTestNativePlatterSetter;
+static void DYPlusTestPlatterSetter(UIView *view,SEL selector,id effect) {
+    if (@available(iOS 26.0,*)) effect=DYPlusGlassEffectForOwnedPlatter(view,effect);
+    ((void (*)(id,SEL,id))gTestNativePlatterSetter)(view,selector,effect);
+}
+#endif
+
+static BOOL DYPlusGlassInstallPlatterHook(UIView *platter) {
+    if (gPlatterSetterHookInstalled) return YES;
+    Class cls=object_getClass(platter);
+    SEL setter=NSSelectorFromString(@"_setGlassEffect:");
+    Method method=class_getInstanceMethod(cls,setter);
+    if (!method || strcmp(method_getTypeEncoding(method),"v24@0:8@16")!=0) return NO;
+#ifndef DYPLUS_GLASS_TABBAR_TEST
+    %init(DYPlusAdaptivePlatterWrites,DYPlusAdaptivePlatter=cls);
+#else
+    gTestNativePlatterSetter=method_getImplementation(method);
+    if (!class_addMethod(cls,setter,(IMP)DYPlusTestPlatterSetter,method_getTypeEncoding(method)))
+        method_setImplementation(class_getInstanceMethod(cls,setter),(IMP)DYPlusTestPlatterSetter);
+#endif
+    gPlatterSetterHookInstalled=YES;
+    return YES;
+}
+
+#ifndef DYPLUS_GLASS_TABBAR_TEST
+%group DYPlusFeedBottomBarHooks
 
 %hook AWENormalModeTabBar
 
 - (void)layoutSubviews {
     %orig;
+    DYPlusSetFeedNativeBottomBar(self);
     if (@available(iOS 26.0, *)) DYPlusGlassUpdate(self);
+    DYPlusGlassScheduleAvoidance();
+}
+- (void)didMoveToWindow {
+    %orig;
+    DYPlusSetFeedNativeBottomBar(self);
+    DYPlusRefreshFullscreenFeeds();
+    if (@available(iOS 26.0, *)) DYPlusGlassUpdate(self);
+    DYPlusGlassScheduleAvoidance();
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL changed=self.hidden!=hidden;
+    if (hidden) DYPlusRememberFeedBottomBoundary(self);
+    %orig(hidden);
+    if (changed) DYPlusGlassScheduleAvoidance();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    BOOL changed=self.alpha!=alpha;
+    if (alpha < 0.01) DYPlusRememberFeedBottomBoundary(self);
+    %orig(alpha);
+    if (changed) DYPlusGlassScheduleAvoidance();
+}
+- (void)setFrame:(CGRect)frame {
+    BOOL changed=!CGRectEqualToRect(self.frame,frame);
+    %orig(frame);
+    if (changed) DYPlusGlassScheduleAvoidance();
 }
 
 %end
+%end
+
+%group DYPlusGlassTabBarHooks
 
 // 角标变化不一定伴随底栏重新布局（收到推送时就不会），故在抖音写入角标的两个入口上
 // 立即重跑一次同步。逐帧同步只兜稳态。
@@ -767,7 +1134,18 @@ static void DYPlusGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(
 #pragma mark - 设置项注册
 
 %ctor {
+    if (NSClassFromString(@"AWENormalModeTabBar")) %init(DYPlusFeedBottomBarHooks);
     if (DYPlusGlassOSAvailable()) {
         %init(DYPlusGlassTabBarHooks);
+        for (NSNotificationName name in @[DYPlusHostThemeDidChangeNotification, @"DYYYSettingChanged", UIApplicationDidBecomeActiveNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(__unused NSNotification *note) {
+                    if (@available(iOS 26.0, *)) {
+                        DYPlusGlassReadSystemTint();
+                        if (gDouyinBar) { DYPlusGlassUpdate(gDouyinBar); DYPlusGlassScheduleAvoidance(); }
+                    }
+                }];
+        }
     }
 }
+#endif

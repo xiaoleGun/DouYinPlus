@@ -9,14 +9,16 @@
             // ===== 一、播放 =====
             @[
                 [DYPlusSettingItem itemWithGroupTitle:@"弹幕与进度"],
-                [DYPlusSettingItem itemWithTitle:@"启用弹幕改色" key:@"DYYYEnableDanmuColor" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"自定弹幕颜色" key:@"DYYYdanmuColor" type:DYPlusSettingItemTypeTextField placeholder:@"十六进制"],
                 [DYPlusSettingItem itemWithTitle:@"显示进度时长" key:@"DYYYisShowScheduleDisplay" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"进度纵轴位置" key:@"DYYYTimelineVerticalPosition" type:DYPlusSettingItemTypeTextField placeholder:@"-12.5"],
                 [DYPlusSettingItem itemWithTitle:@"时间进度位置" key:@"DYYYScheduleStyle" type:DYPlusSettingItemTypeCustomPicker placeholder:@"点击选择"],
+                [DYPlusSettingItem itemWithTitle:@"进度纵轴位置" key:@"DYYYTimelineVerticalPosition" type:DYPlusSettingItemTypeTextField placeholder:@"-12.5"],
                 [DYPlusSettingItem itemWithTitle:@"进度标签颜色" key:@"DYYYProgressLabelColor" type:DYPlusSettingItemTypeTextField placeholder:@"十六进制"],
                 [DYPlusSettingItem itemWithTitle:@"隐藏视频进度" key:@"DYYYHideVideoProgress" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏章节进度条" key:@"DYYYHideChapterProgress" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏视频滑条" key:@"DYYYHideStoryProgressSlide" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏图集进度条" key:@"DYYYHideDotsIndicator" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"启用弹幕改色" key:@"DYYYEnableDanmuColor" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"自定弹幕颜色" key:@"DYYYdanmuColor" type:DYPlusSettingItemTypeTextField placeholder:@"十六进制"],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"播放行为"],
                 [DYPlusSettingItem itemWithTitle:@"自动播放" key:@"DYYYisEnableAutoPlay" type:DYPlusSettingItemTypeSwitch],
@@ -38,12 +40,12 @@
                 [DYPlusSettingItem itemWithGroupTitle:@"清屏"],
                 [DYPlusSettingItem itemWithTitle:@"悬浮清屏按钮" key:@"DYYYEnableFloatClearButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"清屏按钮尺寸" key:@"DYYYClearButtonPreset" type:DYPlusSettingItemTypeChoice options:@[@"小", @"中", @"大"]],
-                [DYPlusSettingItem itemWithTitle:@"按钮自定义" key:@"DYYYEnableFloatClearButtonSize" type:DYPlusSettingItemTypeTextField placeholder:@"默认40"],
+                [DYPlusSettingItem itemWithTitle:@"清屏按钮自定义尺寸" key:@"DYYYEnableFloatClearButtonSize" type:DYPlusSettingItemTypeTextField placeholder:@"默认40"],
                 [DYPlusSettingItem itemWithTitle:@"清屏按钮图标-开关" key:@"DYYYEnableCustomAlbum" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"清屏本地相册" key:@"DYYYCustomAlbumImage" type:DYPlusSettingItemTypeTextField placeholder:@"点击选择图片"],
                 [DYPlusSettingItem itemWithTitle:@"清屏隐藏弹幕" key:@"DYYYHideDanmaku" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"清屏移除进度" key:@"DYYYEnabshijianjindu" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"清屏隐藏进度" key:@"DYYYHideTimeProgress" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"清屏隐藏进度（仍可拖动）" key:@"DYYYHideTimeProgress" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"清屏移除进度（不可拖动）" key:@"DYYYEnabshijianjindu" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"清屏隐藏章节" key:@"DYYYHideChapter" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"清屏隐藏滑条" key:@"DYYYHideSlider" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"清屏隐藏底栏" key:@"DYYYHideTabBar" type:DYPlusSettingItemTypeSwitch],
@@ -51,8 +53,6 @@
                 [DYPlusSettingItem itemWithGroupTitle:@"画质与清晰度"],
                 [DYPlusSettingItem itemWithTitle:@"弹出-清晰度选项" key:@"DYYYShowAllVideoQuality" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"默认清晰度" key:@"DYYYDefaultQuality" type:DYPlusSettingItemTypeChoice options:@[@"最高", @"原画", @"1080p", @"720p"]],
-                [DYPlusSettingItem itemWithTitle:@"视频降噪增强" key:@"DYYYEnableNoiseFilter" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"屏蔽HDR视频" key:@"DYYYFilterFeedHDR" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"播放页元素"],
                 [DYPlusSettingItem itemWithTitle:@"隐藏点赞数值" key:@"DYYYHideLikeLabel" type:DYPlusSettingItemTypeSwitch],
@@ -63,24 +63,20 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏评论按钮" key:@"DYYYHideCommentButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏收藏按钮" key:@"DYYYHideCollectButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏头像按钮" key:@"DYYYHideAvatarButton" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏头像加号" key:@"DYYYHideLOTAnimationView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏音乐按钮" key:@"DYYYHideMusicButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏分享按钮" key:@"DYYYHideShareButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏全屏观看" key:@"DYYYisHiddenEntry" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"启用保存他人头像" key:@"DYYYEnableSaveAvatar" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏头像列表" key:@"DYYYisHiddenAvatarList" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏头像加号" key:@"DYYYHideLOTAnimationView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏弹幕按钮" key:@"DYYYHideDanmuButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏取消静音" key:@"DYYYHideCancelMute" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏去汽水听" key:@"DYYYHideQuqishuiting" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏视频定位" key:@"DYYYHideLocation" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏相关搜索" key:@"DYYYHideInteractionSearch" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏进入直播" key:@"DYYYHideEnterLive" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏关注提示视图" key:@"DYYYHideFollowPromptView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏共创头像" key:@"DYYYHideGongChuang" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏底部相关" key:@"DYYYHideBottomRelated" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏拍摄同款" key:@"DYYYHideFeedAnchorContainer" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏挑战贴纸" key:@"DYYYHideChallengeStickers" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏分享私信" key:@"DYYYHidePrivateMessages" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"时间标签颜色" key:@"DYYYLabelColor" type:DYPlusSettingItemTypeTextField placeholder:@"十六进制"]
+                [DYPlusSettingItem itemWithTitle:@"隐藏挑战贴纸" key:@"DYYYHideChallengeStickers" type:DYPlusSettingItemTypeSwitch]
             ],
 
             // ===== 二、手势与快捷 =====
@@ -92,13 +88,13 @@
 #ifndef DYPLUS_RELEASE_BUILD
                 [DYPlusSettingItem itemWithTitle:@"启用FLEX" key:@"DYYYEnableFLEX" type:DYPlusSettingItemTypeSwitch],
 #endif
-                [DYPlusSettingItem itemWithTitle:@"PIP小窗播放" key:@"DYYYLongPressPip" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"长按-画中画小窗" key:@"DYYYLongPressPip" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"保存当前图片" key:@"DYYYLongPressSaveCurrentImage" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"保存所有图片" key:@"DYYYLongPressSaveAllImages" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"复制链接" key:@"DYYYLongPressCopyLink" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"接口解析" key:@"DYYYLongPressApiDownload" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"过滤用户" key:@"DYYYLongPressFilterUser" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"过滤文案" key:@"DYYYLongPressFilterTitle" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"长按-接口解析" key:@"DYYYLongPressApiDownload" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"长按-过滤用户" key:@"DYYYLongPressFilterUser" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"长按-过滤文案入口" key:@"DYYYLongPressFilterTitle" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"定时关闭" key:@"DYYYLongPressTimerClose" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"制作视频" key:@"DYYYLongPressCreateVideo" type:DYPlusSettingItemTypeSwitch],
 
@@ -135,30 +131,31 @@
                 [DYPlusSettingItem itemWithTitle:@"点赞视频" key:@"DYYYDoubleTapLike" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"分享视频" key:@"DYYYDoubleTapshowSharePanel" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"长按面板" key:@"DYYYDoubleTapshowDislikeOnVideo" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"接口解析" key:@"DYYYDoubleInterfaceDownload" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"PIP小窗播放" key:@"DYYYEnablePipPlayer" type:DYPlusSettingItemTypeSwitch]
+                [DYPlusSettingItem itemWithTitle:@"双击-接口解析" key:@"DYYYDoubleInterfaceDownload" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"双击-画中画小窗" key:@"DYYYEnablePipPlayer" type:DYPlusSettingItemTypeSwitch]
             ],
 
-            // ===== 三、页面设置 =====
+            // ===== 三、界面与玻璃 =====
             @[
-                [DYPlusSettingItem itemWithGroupTitle:@"界面设置"],
-                [DYPlusSettingItem itemWithTitle:@"设置顶栏文字透明" key:@"DYYYTopBarTransparent" type:DYPlusSettingItemTypeTextField placeholder:@"0-1小数"],
+                [DYPlusSettingItem itemWithGroupTitle:@"全屏与外观"],
+                [DYPlusSettingItem itemWithTitle:@"首页全屏+透明" key:@"DYYYisEnableFullScreen" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏系统顶栏" key:@"DYYYisHideStatusbar" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"作品详情页底栏移除" key:@"DYYYDetailHideBottomBar" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"启用深色键盘" key:@"DYYYisDarkKeyBoard" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"设置全局透明" key:@"DYYYGlobalTransparency" type:DYPlusSettingItemTypeTextField placeholder:@"0-1小数"],
+                [DYPlusSettingItem itemWithTitle:@"设置顶栏文字透明" key:@"DYYYTopBarTransparent" type:DYPlusSettingItemTypeTextField placeholder:@"0-1小数"],
                 [DYPlusSettingItem itemWithTitle:@"首页头像透明" key:@"DYYYAvatarViewTransparency" type:DYPlusSettingItemTypeTextField placeholder:@"0-1小数"],
+
+                [DYPlusSettingItem itemWithGroupTitle:@"缩放与标题"],
                 [DYPlusSettingItem itemWithTitle:@"右侧栏缩放度" key:@"DYYYElementScale" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"昵称文案缩放" key:@"DYYYNicknameScale" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"昵称下移距离" key:@"DYYYNicknameVerticalOffset" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"文案下移距离" key:@"DYYYDescriptionVerticalOffset" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
-                [DYPlusSettingItem itemWithTitle:@"属地下移距离" key:@"DYYYIPLabelVerticalOffset" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"设置首页标题" key:@"DYYYIndexTitle" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"设置朋友标题" key:@"DYYYFriendsTitle" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"设置消息标题" key:@"DYYYMsgTitle" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"设置我的标题" key:@"DYYYSelfTitle" type:DYPlusSettingItemTypeTextField placeholder:@"不填默认"],
                 [DYPlusSettingItem itemWithTitle:@"设置顶栏横幅" key:@"DYYYModifyTopTabText" type:DYPlusSettingItemTypeTextField placeholder:@"格式:原标题=新标题"],
-                [DYPlusSettingItem itemWithTitle:@"首页全屏+透明" key:@"DYYYisEnableFullScreen" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏系统顶栏" key:@"DYYYisHideStatusbar" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"作品详情页底栏移除" key:@"DYYYDetailHideBottomBar" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"启用深色键盘" key:@"DYYYisDarkKeyBoard" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"底栏"],
                 [DYPlusSettingItem itemWithTitle:@"隐藏底栏商城" key:@"DYYYHideShopButton" type:DYPlusSettingItemTypeSwitch],
@@ -184,9 +181,9 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏返回按钮" key:@"DYYYHideBack" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏搜索指示条" key:@"DYYYHideSearchEntranceIndicator" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏视频搜索长框" key:@"DYYYHideSearchEntrance" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏同城顶端" key:@"DYYYHideMenuView" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"频道移除"],
-                [DYPlusSettingItem itemWithTitle:@"移除推荐" key:@"DYYYHideHotContainer" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"移除关注" key:@"DYYYHideFollow" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"移除精选" key:@"DYYYHideMediumVideo" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"移除商城" key:@"DYYYHideMall" type:DYPlusSettingItemTypeSwitch],
@@ -209,38 +206,33 @@
                 [DYPlusSettingItem itemWithTitle:@"评论区毛玻璃" key:@"DYYYisEnableCommentBlur" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"毛玻璃透明度" key:@"DYYYCommentBlurTransparent" type:DYPlusSettingItemTypeTextField placeholder:@"0-1小数"],
                 [DYPlusSettingItem itemWithTitle:@"评论区液态玻璃" key:@"DYYYCommentGlass" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"评论区清透玻璃" key:@"DYYYCommentGlassClear" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"移除评论区底栏" key:@"DYYYHideCommentBottomBar" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"评论区图片清理底栏" key:@"DYYYCommentMediaCleanBottomBar" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"应用内通知液态玻璃" key:@"DYYYInnerNotiGlass" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"通知清透玻璃" key:@"DYYYInnerNotiGlassClear" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"通知圆角" key:@"DYYYInnerNotiCorner" type:DYPlusSettingItemTypeSlider defaultInteger:100],
                 [DYPlusSettingItem itemWithTitle:@"启用新版玻璃面板" key:@"DYYYisEnableModern" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"悬浮玻璃底栏" key:@"DYYYGlassTabBar" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"底栏清透玻璃" key:@"DYYYGlassTabBarClear" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"分享面板液态玻璃" key:@"DYYYSharePanelGlass" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"分享清透玻璃" key:@"DYYYSharePanelGlassClear" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"音频可视化"],
                 [DYPlusSettingItem itemWithTitle:@"音频可视化位置" key:@"DYYYAudioVizPosition" type:DYPlusSettingItemTypeChoice options:@[@"关闭", @"胶囊上方水平", @"胶囊整栏环绕", @"拍摄圆键环绕"]],
                 [DYPlusSettingItem itemWithTitle:@"音频可视化形态" key:@"DYYYAudioVizStyle" type:DYPlusSettingItemTypeChoice options:@[@"离散条", @"连续流体"]]
             ],
 
-            // ===== 四、内容与过滤 =====
+            // ===== 四、内容过滤 =====
             @[
                 [DYPlusSettingItem itemWithGroupTitle:@"内容过滤"],
+                [DYPlusSettingItem itemWithTitle:@"拦截广告（开屏、信息流、启动视频）" key:@"DYYYNoAds" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"过滤直播" key:@"DYYYisSkipLive" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"过滤热点" key:@"DYYYisSkipHotSpot" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"过滤图集" key:@"DYYYSkipPhoto" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"过滤图文" key:@"DYYYSkipPhotoText" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"过滤音乐卡" key:@"DYYYSkipMusic" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"过滤抖音AI" key:@"DYYYSkipAIInteraction" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"屏蔽关键词列表" key:@"DYYYfilterKeywords" type:DYPlusSettingItemTypeTextField placeholder:@"不填关闭"],
                 [DYPlusSettingItem itemWithTitle:@"过滤道具" key:@"DYYYFilterProp" type:DYPlusSettingItemTypeTextField placeholder:@"英文逗号分隔"],
                 [DYPlusSettingItem itemWithTitle:@"过滤低赞" key:@"DYYYfilterLowLikes" type:DYPlusSettingItemTypeTextField placeholder:@"填0关闭"],
-                [DYPlusSettingItem itemWithTitle:@"过滤文案" key:@"DYYYfilterKeywords" type:DYPlusSettingItemTypeTextField placeholder:@"不填关闭"],
                 [DYPlusSettingItem itemWithTitle:@"视频时限" key:@"DYYYfiltertimelimit" type:DYPlusSettingItemTypeTextField placeholder:@"填0关闭，单位为天"],
-                [DYPlusSettingItem itemWithTitle:@"禁用自动进入直播" key:@"DYYYDisableAutoEnterLive" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"拦截广告（开屏、信息流、启动视频）" key:@"DYYYNoAds" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"作品附加与提示"],
                 [DYPlusSettingItem itemWithTitle:@"隐藏视频合集" key:@"DYYYHideTemplateVideo" type:DYPlusSettingItemTypeSwitch],
@@ -249,8 +241,6 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏笔记标签" key:@"DYYYHideItemTag" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏底部话题" key:@"DYYYHideTemplateGroup" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏相机定位" key:@"DYYYHideCameraLocation" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏视频滑条" key:@"DYYYHideStoryProgressSlide" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏图片滑条" key:@"DYYYHideDotsIndicator" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏昵称右侧" key:@"DYYYHideRightLable" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏暂停关键词" key:@"DYYYHidePauseVideoRelatedWord" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏作者声明" key:@"DYYYHideAntiAddictedNotice" type:DYPlusSettingItemTypeSwitch],
@@ -260,12 +250,10 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏吃喝玩乐" key:@"DYYYHideNearbyCapsuleView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏校园提示" key:@"DYYYHideTemplateTags" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏作者店铺" key:@"DYYYHideHisShop" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏关注直播" key:@"DYYYHideConcernCapsuleView" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏关注顶端" key:@"DYYYHidenLiveView" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏同城顶端" key:@"DYYYHideMenuView" type:DYPlusSettingItemTypeSwitch]
+                [DYPlusSettingItem itemWithTitle:@"隐藏激励红包挂件" key:@"DYYYHidePendantGroup" type:DYPlusSettingItemTypeSwitch]
             ],
 
-            // ===== 五、互动 =====
+            // ===== 五、评论与直播 =====
             @[
                 [DYPlusSettingItem itemWithGroupTitle:@"评论区"],
                 [DYPlusSettingItem itemWithTitle:@"隐藏评论视图" key:@"DYYYHideCommentViews" type:DYPlusSettingItemTypeSwitch],
@@ -277,8 +265,6 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏评论定位" key:@"DYYYHidePOIEntryAnchor" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"聊天评论透明" key:@"DYYYHideChatCommentBg" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏短剧免费去看" key:@"DYYYHideShowPlayletComment" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏搜索引导提示框" key:@"DYYYHideGuideTipView" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏关注提示视图" key:@"DYYYHideFollowPromptView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"评论区-双击触发" key:@"DYYYEnableDoubleOpenComment" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"评论文本复制" key:@"DYYYCommentCopyText" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"评论区-保存动态图" key:@"DYYYCommentLivePhotoNotWaterMark" type:DYPlusSettingItemTypeSwitch],
@@ -288,6 +274,10 @@
                 [DYPlusSettingItem itemWithTitle:@"启用音乐文本复制" key:@"DYYYMusicCopyText" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"直播"],
+                [DYPlusSettingItem itemWithTitle:@"禁用自动进入直播" key:@"DYYYDisableAutoEnterLive" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏进入直播" key:@"DYYYHideEnterLive" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏关注直播" key:@"DYYYHideConcernCapsuleView" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏关注顶端" key:@"DYYYHidenLiveView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏直播胶囊" key:@"DYYYHideLiveCapsuleView" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏群直播中" key:@"DYYYGroupLiving" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏直播广场" key:@"DYYYHideLivePlayground" type:DYPlusSettingItemTypeSwitch],
@@ -301,7 +291,6 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏直播间横屏" key:@"DYYYHideLiveRoomFullscreen" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏直播商品信息" key:@"DYYYHideLiveGoodsMsg" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏直播点赞动画" key:@"DYYYHideLiveLikeAnimation" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏激励红包挂件" key:@"DYYYHidePendantGroup" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"直播视频-最高画质" key:@"DYYYEnableLiveHighestQuality" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"禁用直播PCDN功能" key:@"DYYYDisableLivePCDN" type:DYPlusSettingItemTypeSwitch],
 
@@ -309,13 +298,15 @@
                 [DYPlusSettingItem itemWithTitle:@"隐藏搜索气泡" key:@"DYYYHideSearchBubble" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏拍照搜同款扫一扫" key:@"DYYYHideScancode" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏大家都在搜" key:@"DYYYHideWords" type:DYPlusSettingItemTypeSwitch],
-                [DYPlusSettingItem itemWithTitle:@"隐藏观看历史搜索" key:@"DYYYHideDiscoverFeedEntry" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏通知提示" key:@"DYYYHidePushBanner" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏头像气泡" key:@"DYYYisHiddenAvatarBubble" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏头像列表" key:@"DYYYisHiddenAvatarList" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"启用保存他人头像" key:@"DYYYEnableSaveAvatar" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏群聊商店" key:@"DYYYHideGroupShop" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏群工具栏" key:@"DYYYHideGroupInputActionBar" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"私信表情保存" key:@"DYYYForceDownloadIMEmotion" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"自动勾选原图" key:@"DYYYisAutoSelectOriginalPhoto" type:DYPlusSettingItemTypeSwitch],
+                [DYPlusSettingItem itemWithTitle:@"隐藏分享私信" key:@"DYYYHidePrivateMessages" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏朋友关注按钮" key:@"DYYYHideFamiliar" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏添加朋友" key:@"DYYYHideButton" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"隐藏上次看到提示" key:@"DYYYHidePopover" type:DYPlusSettingItemTypeSwitch]
@@ -323,15 +314,18 @@
 
             // ===== 六、数据与维护 =====
             @[
-                [DYPlusSettingItem itemWithGroupTitle:@"时间属地与数据"],
+                [DYPlusSettingItem itemWithGroupTitle:@"时间与属地"],
                 [DYPlusSettingItem itemWithTitle:@"视频-显示日期时间" key:@"DYYYShowDateTime" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"日期时间格式" key:@"DYYYDateTimeFormat" type:DYPlusSettingItemTypeChoice options:@[@"年-月-日 时:分", @"月-日 时:分", @"时:分:秒", @"时:分", @"年-月-日"]],
+                [DYPlusSettingItem itemWithTitle:@"时间标签颜色" key:@"DYYYLabelColor" type:DYPlusSettingItemTypeTextField placeholder:@"十六进制"],
                 [DYPlusSettingItem itemWithTitle:@"属地前缀" key:@"DYYYLocationPrefix" type:DYPlusSettingItemTypeTextField placeholder:@"可以自定义修改 "],
                 [DYPlusSettingItem itemWithTitle:@"时间属地显示-开关" key:@"DYYYisEnableArea" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"省级" key:@"DYYYisEnableAreaProvince" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"城市" key:@"DYYYisEnableAreaCity" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"市区或县城" key:@"DYYYisEnableAreaDistrict" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"街道或小区" key:@"DYYYisEnableAreaStreet" type:DYPlusSettingItemTypeSwitch],
+
+                [DYPlusSettingItem itemWithGroupTitle:@"主页与视频数据"],
                 [DYPlusSettingItem itemWithTitle:@"主页-自定义总开关" key:@"DYYYEnableSocialStatsCustom" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"粉丝数量" key:@"DYYYCustomFollowers" type:DYPlusSettingItemTypeTextField placeholder:@"填写数字"],
                 [DYPlusSettingItem itemWithTitle:@"获赞数量" key:@"DYYYCustomLikes" type:DYPlusSettingItemTypeTextField placeholder:@"填写数字"],
@@ -350,11 +344,11 @@
                 [DYPlusSettingItem itemWithTitle:@"无痕模式" key:@"DYYYEnableIncognitoMode" type:DYPlusSettingItemTypeSwitch],
 
                 [DYPlusSettingItem itemWithGroupTitle:@"维护与热更新"],
+                [DYPlusSettingItem itemWithTitle:@"一键自检" key:@"DYYYSelfTest" type:DYPlusSettingItemTypeButton],
                 [DYPlusSettingItem itemWithTitle:@"重置 DouYinPlus 偏好" key:@"DYYYCleanSettings" type:DYPlusSettingItemTypeButton],
                 [DYPlusSettingItem itemWithTitle:@"清理插件临时文件" key:@"DYYYCleanCache" type:DYPlusSettingItemTypeButton],
                 [DYPlusSettingItem itemWithTitle:@"备份设置" key:@"DYYYBackupSettings" type:DYPlusSettingItemTypeButton],
                 [DYPlusSettingItem itemWithTitle:@"恢复设置" key:@"DYYYRestoreSettings" type:DYPlusSettingItemTypeButton],
-                [DYPlusSettingItem itemWithTitle:@"一键自检" key:@"DYYYSelfTest" type:DYPlusSettingItemTypeButton],
                 [DYPlusSettingItem itemWithTitle:@"禁用下发配置" key:@"DYYYABTestBlockEnabled" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"启用补丁模式" key:@"DYYYABTestPatchEnabled" type:DYPlusSettingItemTypeSwitch],
                 [DYPlusSettingItem itemWithTitle:@"保存当前配置" key:@"SaveCurrentABTestData" type:DYPlusSettingItemTypeButton],

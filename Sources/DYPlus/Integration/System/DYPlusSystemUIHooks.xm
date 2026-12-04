@@ -1,5 +1,24 @@
 #import "Core/Runtime/DYPlusRuntime.h"
 #import "Integration/Common/DYPlusHookShared.h"
+#import "Core/UI/DYPlusTheme.h"
+
+// 40.7.0 两个真正的宿主主题入口；仅观察完成后的主题，不改传入主题对象。
+%group DYPlusHostThemeSwitch
+%hook AWEUIThemeManager
+- (void)switchToTheme:(id)theme {
+    %orig(theme);
+    DYPlusScheduleHostThemeRefresh();
+}
+%end
+%end
+%group DYPlusHostThemeSet
+%hook AWEUIThemeManager
+- (void)awe_setCurrentTheme:(id)theme {
+    %orig(theme);
+    DYPlusScheduleHostThemeRefresh();
+}
+%end
+%end
 
 %hook LOTAnimationView
 - (void)layoutSubviews {
@@ -243,3 +262,12 @@
 }
 
 %end
+
+%ctor {
+    %init;
+    Class manager = NSClassFromString(@"AWEUIThemeManager");
+    Method switchTheme = class_getInstanceMethod(manager, @selector(switchToTheme:));
+    Method setTheme = class_getInstanceMethod(manager, @selector(awe_setCurrentTheme:));
+    if (switchTheme && strcmp(method_getTypeEncoding(switchTheme), "v24@0:8@16") == 0) %init(DYPlusHostThemeSwitch);
+    if (setTheme && strcmp(method_getTypeEncoding(setTheme), "v24@0:8@16") == 0) %init(DYPlusHostThemeSet);
+}

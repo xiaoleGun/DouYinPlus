@@ -6,53 +6,6 @@
 #import "Features/Live/DYPlusLiveBottomAvoidance.h"
 #import "Integration/Headers/DYPlusAwemeHeaders.h"
 
-// tabHeight 变量声明
-static CGFloat tabHeight = 0;
-
-// 获取标签栏高度的函数
-static CGFloat getTabBarHeight(void) {
-    static CGFloat cachedHeight = 0;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        UIWindow *keyWindow = nil;
-        if (@available(iOS 13.0, *)) {
-            NSSet *connectedScenes = [UIApplication sharedApplication].connectedScenes;
-            for (UIScene *scene in connectedScenes) {
-                if ([scene isKindOfClass:[UIWindowScene class]]) {
-                    UIWindowScene *windowScene = (UIWindowScene *)scene;
-                    for (UIWindow *window in windowScene.windows) {
-                        if (window.isKeyWindow) {
-                            keyWindow = window;
-                            break;
-                        }
-                    }
-                    if (keyWindow) break;
-                }
-            }
-        } else {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            keyWindow = [UIApplication sharedApplication].keyWindow;
-#pragma clang diagnostic pop
-        }
-        
-        if (@available(iOS 11.0, *)) {
-            cachedHeight = keyWindow.safeAreaInsets.bottom;
-        }
-        if (cachedHeight == 0) {
-            cachedHeight = 49.0; // 默认标签栏高度
-        }
-        
-        tabHeight = cachedHeight;
-    });
-    return cachedHeight;
-}
-
-// 初始化函数
-static void initializeTabHeight(void) __attribute__((constructor));
-static void initializeTabHeight(void) {
-    tabHeight = getTabBarHeight();
-}
 
 // 使用 C 函数处理递归逻辑
 static BOOL containsSubviewOfClass(UIView *view, Class targetClass) {
@@ -70,9 +23,35 @@ static BOOL containsSubviewOfClass(UIView *view, Class targetClass) {
 }
 
 %hook AWEElementStackView
-static CGFloat stream_frame_y = 0;
-static CGFloat right_tx = 0;
-static CGFloat currentScale = 1.0;
+
+static void DYPlusApplyElementStackScale(UIView *stack, NSString *prefKey, BOOL alignLeft) {
+    if (!stack) {
+        return;
+    }
+    NSString *scaleValue = DYPlusPreferenceString(prefKey);
+    CGFloat scale = scaleValue.length > 0 ? [scaleValue floatValue] : 1.0;
+    CGAffineTransform currentBase = DYPlusInformationOriginalTransform(stack);
+    if (scale <= 0.0 || fabs(scale - 1.0) < 0.001) {
+        if (!CGAffineTransformIsIdentity(currentBase)) {
+            stack.transform = CGAffineTransformIdentity;
+        }
+        return;
+    }
+    CGFloat ty = 0.0;
+    for (UIView *subview in stack.subviews) {
+        CGFloat viewHeight = CGRectGetHeight(subview.bounds);
+        ty += (viewHeight - viewHeight * scale) * 0.5;
+    }
+    CGFloat boundsWidth = CGRectGetWidth(stack.bounds);
+    CGFloat tx = (boundsWidth - boundsWidth * scale) * 0.5;
+    if (alignLeft) {
+        tx -= boundsWidth * (1.0 - scale);
+    }
+    CGAffineTransform wanted = CGAffineTransformMake(scale, 0, 0, scale, tx, ty);
+    if (!CGAffineTransformEqualToTransform(currentBase, wanted)) {
+        stack.transform = wanted;
+    }
+}
 
 %new
 - (UIViewController *)firstAvailableUIViewController {
@@ -87,6 +66,8 @@ static CGFloat currentScale = 1.0;
 }
 
 - (void)layoutSubviews {
+    DYPlusPrepareFullscreenInformationLayout(self);
+    DYPlusLivePrepareTextBottomAvoidance(self);
     %orig;
     UIViewController *vc = [self firstAvailableUIViewController];
     if ([vc isKindOfClass:%c(AWECommentInputViewController)]) {
@@ -111,41 +92,9 @@ static CGFloat currentScale = 1.0;
     UIResponder *nextResponder = [self nextResponder];
     if ([nextResponder isKindOfClass:[UIView class]]) {
         UIView *parentView = (UIView *)nextResponder;
-        UIViewController *viewController = [parentView firstAvailableUIViewController];
+        UIViewController *viewController = [DYPlusUtils findViewControllerFromView:parentView];
         if ([viewController isKindOfClass:%c(AWELiveNewPreStreamViewController)]) {
-            NSString *vcScaleValue = DYPlusPreferenceString(@"DYYYNicknameScale");
-            if (vcScaleValue.length > 0) {
-                CGFloat scale = [vcScaleValue floatValue];
-                self.transform = CGAffineTransformIdentity;
-                if (scale > 0 && scale != 1.0) {
-                    NSArray *subviews = [self.subviews copy];
-                    CGFloat ty = 0;
-                    for (UIView *view in subviews) {
-                        CGFloat viewHeight = view.frame.size.height;
-                        CGFloat contribution = (viewHeight - viewHeight * scale) / 2;
-                        ty += contribution;
-                    }
-                    CGFloat frameWidth = self.frame.size.width;
-                    CGFloat tx = (frameWidth - frameWidth * scale) / 2 - frameWidth * (1 - scale);
-                    CGAffineTransform newTransform = CGAffineTransformMakeScale(scale, scale);
-                    newTransform = CGAffineTransformTranslate(newTransform, tx / scale, ty / scale);
-                    self.transform = newTransform;
-                }
-            }
-        }
-    }
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYisEnableFullScreen"]
-        && !DYPlusLiveBottomAvoidanceHandlesView(self)) {
-        UIResponder *nextResponder = [self nextResponder];
-        if ([nextResponder isKindOfClass:[UIView class]]) {
-            UIView *parentView = (UIView *)nextResponder;
-            UIViewController *viewController = [parentView firstAvailableUIViewController];
-            if ([viewController isKindOfClass:%c(AWELiveNewPreStreamViewController)]) {
-                CGRect frame = self.frame;
-                frame.origin.y -= tabHeight;
-                stream_frame_y = frame.origin.y;
-                self.frame = frame;
-            }
+            DYPlusApplyElementStackScale(self, @"DYYYNicknameScale", YES);
         }
     }
 
@@ -177,98 +126,16 @@ static CGFloat currentScale = 1.0;
 
         // 右侧元素的处理逻辑
         if (isRightElement) {
-            NSString *scaleValue = DYPlusPreferenceString(@"DYYYElementScale");
-            self.transform = CGAffineTransformIdentity;
-            if (scaleValue.length > 0) {
-                CGFloat scale = [scaleValue floatValue];
-                if (currentScale != scale) {
-                    currentScale = scale;
-                }
-                if (scale > 0 && scale != 1.0) {
-                    CGFloat ty = 0;
-                    for (UIView *view in self.subviews) {
-                        CGFloat viewHeight = view.frame.size.height;
-                        CGFloat contribution = (viewHeight - viewHeight * scale) / 2;
-                        ty += contribution;
-                    }
-                    CGFloat frameWidth = self.frame.size.width;
-                    right_tx = (frameWidth - frameWidth * scale) / 2;
-                    self.transform = CGAffineTransformMake(scale, 0, 0, scale, right_tx, ty);
-                } else {
-                    self.transform = CGAffineTransformIdentity;
-                }
-            }
+            DYPlusApplyElementStackScale(self, @"DYYYElementScale", NO);
         }
         // 左侧元素的处理逻辑
         else if (isLeftElement) {
-            NSString *scaleValue = DYPlusPreferenceString(@"DYYYNicknameScale");
-            if (scaleValue.length > 0) {
-                CGFloat scale = [scaleValue floatValue];
-                self.transform = CGAffineTransformIdentity;
-                if (scale > 0 && scale != 1.0) {
-                    NSArray *subviews = [self.subviews copy];
-                    CGFloat ty = 0;
-                    for (UIView *view in subviews) {
-                        CGFloat viewHeight = view.frame.size.height;
-                        CGFloat contribution = (viewHeight - viewHeight * scale) / 2;
-                        ty += contribution;
-                    }
-                    CGFloat frameWidth = self.frame.size.width;
-                    CGFloat left_tx = (frameWidth - frameWidth * scale) / 2 - frameWidth * (1 - scale);
-                    CGAffineTransform newTransform = CGAffineTransformMakeScale(scale, scale);
-                    newTransform = CGAffineTransformTranslate(newTransform, left_tx / scale, ty / scale);
-                    self.transform = newTransform;
-                }
-            }
+            DYPlusApplyElementStackScale(self, @"DYYYNicknameScale", YES);
         }
     }
-}
-
-- (NSArray<__kindof UIView *> *)arrangedSubviews {
-    UIViewController *viewController = [self firstAvailableUIViewController];
-    if ([viewController isKindOfClass:%c(AWEPlayInteractionViewController)]) {
-        // 先判断是否有accessibilityLabel
-        BOOL isLeftElement = NO;
-
-        if (self.accessibilityLabel) {
-            if ([self.accessibilityLabel isEqualToString:@"left"]) {
-                isLeftElement = YES;
-            }
-        } else {
-            for (UIView *subview in self.subviews) {
-                // 使用 C 函数替代 %new 方法
-                if (containsSubviewOfClass(subview, %c(AWEFeedAnchorContainerView))) {
-                    isLeftElement = YES;
-                    break;
-                }
-            }
-        }
-
-        if (isLeftElement) {
-            NSString *scaleValue = DYPlusPreferenceString(@"DYYYNicknameScale");
-            if (scaleValue.length > 0) {
-                CGFloat scale = [scaleValue floatValue];
-                self.transform = CGAffineTransformIdentity;
-                if (scale > 0 && scale != 1.0) {
-                    NSArray *subviews = [self.subviews copy];
-                    CGFloat ty = 0;
-                    for (UIView *view in subviews) {
-                        CGFloat viewHeight = view.frame.size.height;
-                        CGFloat contribution = (viewHeight - viewHeight * scale) / 2;
-                        ty += contribution;
-                    }
-                    CGFloat frameWidth = self.frame.size.width;
-                    CGFloat left_tx = (frameWidth - frameWidth * scale) / 2 - frameWidth * (1 - scale);
-                    CGAffineTransform newTransform = CGAffineTransformMakeScale(scale, scale);
-                    newTransform = CGAffineTransformTranslate(newTransform, left_tx / scale, ty / scale);
-                    self.transform = newTransform;
-                }
-            }
-        }
-    }
-
-    NSArray *originalSubviews = %orig;
-    return originalSubviews;
+    // 先完成宿主与字号缩放，再定位；不能让后面的 transform 写入抹掉直播位移。
+    DYPlusLiveScheduleForView(self);
+    DYPlusScheduleFullscreenInformation(viewController.viewIfLoaded);
 }
 
 %end

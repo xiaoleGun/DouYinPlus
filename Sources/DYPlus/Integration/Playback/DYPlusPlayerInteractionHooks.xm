@@ -7,6 +7,19 @@
 //
 
 #import "Integration/Common/DYPlusMainHooksShared.h"
+#import "Core/UI/DYPlusUIContext.h"
+#import "Features/Live/DYPlusLiveBottomAvoidance.h"
+
+%group DYPlusNativeElementLayout
+%hook AWEPlayInteractionViewController
+- (void)layoutElementContainer {
+    DYPlusPrepareFullscreenInformationLayout(self.viewIfLoaded);
+    %orig;
+    DYPlusScheduleFullscreenInformation(self.viewIfLoaded);
+    DYPlusLiveScheduleForView(self.viewIfLoaded);
+}
+%end
+%end
 
 %hook AWEDPlayerFeedPlayerViewController
 
@@ -18,26 +31,7 @@
 	if (DYPlusViewControllerChainLooksLikeChat(self)) {
 		return;
 	}
-	// 检查是否启用了全屏模式
-	if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-		UIView *contentView = self.contentView;
-		if (contentView && contentView.superview) {
-			CGRect frame = contentView.frame;
-			CGFloat parentHeight = contentView.superview.frame.size.height;
-
-			// 调整内容视图高度以实现全屏效果
-			// 如果高度等于父视图高度减去标签栏高度，则扩展至完全全屏
-			if (frame.size.height == parentHeight - tabHeight) {
-				frame.size.height = parentHeight;
-				contentView.frame = frame;
-			} 
-			// 处理特殊情况：当高度为父视图高度减去两倍标签栏高度时，调整为减去一倍标签栏高度
-			else if (frame.size.height == parentHeight - (tabHeight * 2)) {
-				frame.size.height = parentHeight - tabHeight;
-				contentView.frame = frame;
-			}
-		}
-	}
+	// contentView 的 frame 在写入点一次归一化，不能在 layout 后分两步扩高。
 }
 
 - (void)setIsAutoPlay:(BOOL)arg0 {
@@ -72,21 +66,7 @@
     if (DYPlusViewControllerChainLooksLikeChat(self)) {
         return;
     }
-    if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-        UIView *contentView = self.contentView;
-        if (contentView && contentView.superview) {
-            CGRect frame = contentView.frame;
-            CGFloat parentHeight = contentView.superview.frame.size.height;
-
-            if (frame.size.height == parentHeight - tabHeight) {
-                frame.size.height = parentHeight;
-                contentView.frame = frame;
-            } else if (frame.size.height == parentHeight - (tabHeight * 2)) {
-                frame.size.height = parentHeight - tabHeight;
-                contentView.frame = frame;
-            }
-        }
-    }
+    // 渲染容器仅由 setFrame 的具名 contentView 写入点负责。
 }
 
 %end
@@ -105,6 +85,11 @@ static void DYPlusCollectSubviewsOfClasses(UIView *view, Class classA, Class cla
 }
 
 %hook AWEPlayInteractionViewController
+
+- (void)viewWillLayoutSubviews {
+    DYPlusPrepareFullscreenInformationLayout(self.viewIfLoaded);
+    %orig;
+}
 
 // 当视频播放器视图被双击时调用此方法
 - (void)onVideoPlayerViewDoubleClicked:(id)arg1 {
@@ -125,7 +110,7 @@ static void DYPlusCollectSubviewsOfClasses(UIView *view, Class classA, Class cla
         && model.isShowLandscapeEntryView;
 
     // 隐藏黑色背景视图，让毛玻璃效果显示视频内容
-    if (DYPlusCachedBool(@"DYYYisEnableFullScreen") || DYPlusLegacyCommentBlurActive()) {
+    if (!DYPlusUsesNativeVideoDetailLayout(self.view) && DYPlusLegacyCommentBlurActive()) {
         for (UIView *subview in self.view.subviews) {
             if ([subview isKindOfClass:[UIView class]] && subview.backgroundColor && CGColorEqualToColor(subview.backgroundColor.CGColor, [UIColor blackColor].CGColor)) {
                 subview.hidden = YES;
@@ -199,56 +184,8 @@ static void DYPlusCollectSubviewsOfClasses(UIView *view, Class classA, Class cla
         return;
     }
 
-    // 全屏模式：调整交互视图高度（移植自 DYYY12345/DYYY.xm:11517-11591）
-    if (!DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-        return;
-    }
-
-    UIWindow *keyWindow = [DYPlusManager getActiveWindow];
-    if (keyWindow && keyWindow.safeAreaInsets.bottom == 0) {
-        return;
-    }
-
-    // 远程投屏播放页不调整
-    UIViewController *directParentVC = self.parentViewController;
-    UIViewController *parentVC = directParentVC;
-    int maxIterations = 3;
-    int count = 0;
-    while (parentVC && count < maxIterations) {
-        if ([parentVC isKindOfClass:%c(AFDPlayRemoteFeedTableViewController)]) {
-            return;
-        }
-        parentVC = parentVC.parentViewController;
-        count++;
-    }
-
-    if (!self.view.superview) {
-        return;
-    }
-
-    CGRect frame = self.view.frame;
-    CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
-    CGFloat superviewHeight = self.view.superview.frame.size.height;
-
-    if (frame.size.width != screenWidth && frame.size.height < superviewHeight) {
-        return;
-    }
-
-    NSString *currentReferString = self.referString;
-    BOOL useFullHeight = [currentReferString isEqualToString:@"general_search"] || [currentReferString isEqualToString:@"search_result"] || [currentReferString isEqualToString:@"search_ecommerce"] ||
-                         [currentReferString isEqualToString:@"close_friends_moment"] || [currentReferString isEqualToString:@"offline_mode"] || [currentReferString isEqualToString:@"challenge"] ||
-                         [currentReferString isEqualToString:@"general_search_scan"] || currentReferString == nil;
-
-    if (useFullHeight) {
-        frame.size.height = superviewHeight;
-    } else {
-        // 合集、作者作品等推入页没有底栏，不能沿用首页缓存的全局高度。
-        frame.size.height = superviewHeight - DYPlusVisibleTabBarHeightForView(self.view);
-    }
-
-    if (fabs(frame.size.height - self.view.frame.size.height) > 0.5) {
-        self.view.frame = frame;
-    }
+    DYPlusScheduleFullscreenInformation(self.view);
+    DYPlusLiveScheduleForView(self.view);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -286,6 +223,9 @@ static void DYPlusCollectSubviewsOfClasses(UIView *view, Class classA, Class cla
     %orig;
     if (dyplusCurrentFullScreenInteractionVC == self) {
         dyplusCurrentFullScreenInteractionVC = nil;
+        dyplusLongPressFastSpeedActive = NO;
+        dyplusLongPressLockedSpeedActive = NO;
+        DYPlusSetPlaybackOverlayActive(NO);
     }
     dyplusCurrentLandscapeVideo = NO;
 }
@@ -369,7 +309,6 @@ static NSString *const kDYPlusLongPressCopyEnabledKey = @"DYYYLongPressCopyTextE
 
 - (void)layoutSubviews {
     %orig;
-    self.transform = CGAffineTransformIdentity;
 
     NSString *descriptionOffsetValue = DYPlusPreferenceString(@"DYYYDescriptionVerticalOffset");
     CGFloat verticalOffset = 0;
@@ -394,4 +333,6 @@ static NSString *const kDYPlusLongPressCopyEnabledKey = @"DYYYLongPressCopyTextE
 
 %ctor {
     %init;
+    Method layout = class_getInstanceMethod(NSClassFromString(@"AWEPlayInteractionViewController"), @selector(layoutElementContainer));
+    if (layout && strcmp(method_getTypeEncoding(layout), "v16@0:8") == 0) %init(DYPlusNativeElementLayout);
 }

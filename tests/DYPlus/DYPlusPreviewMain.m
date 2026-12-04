@@ -7,7 +7,17 @@
 void DYPlusRunCoreRegressionTests(void);
 void DYPlusSeedCrashRetention(void);
 void DYPlusVerifyCrashRetention(void);
+void DYPlusSeedPathMigration(void);
+void DYPlusVerifyPathMigration(void);
+void DYPlusRunUILogRegression(void);
+void DYPlusRunUIStallRegression(void);
 void DYPlusRunRemoteHandlerRegression(void);
+void DYPlusRunLayoutRegression(UIWindow *window);
+void DYPlusRunCommentForegroundRegression(UIWindow *window);
+void DYPlusShowGlassContrastPreview(UIWindow *window, BOOL dark, BOOL animateBackground);
+void DYPlusRunMediaPortalProbe(void);
+void DYPlusShowMediaPortalPreview(UIWindow *window);
+void DYPlusRunNotificationRegression(UIWindow *window) API_AVAILABLE(ios(26.0));
 
 static NSUInteger uiChecks;
 static void Check(NSString *name, BOOL passed) {
@@ -18,6 +28,7 @@ static void Check(NSString *name, BOOL passed) {
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) UINavigationController *nav;
 @property(nonatomic,strong) DYPlusSettingViewController *settings;
+@property(nonatomic) BOOL verificationStarted;
 @end
 @implementation DYPlusPreviewScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
@@ -28,9 +39,27 @@ static void Check(NSString *name, BOOL passed) {
     self.nav = [[UINavigationController alloc] initWithRootViewController:self.settings];
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self verify:args]; });
+}
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (self.verificationStarted) return;
+    self.verificationStarted=YES;
+    // 用 run-loop timer 启动：回归会泵送 run loop 验证异步 UI 更新，不能嵌在主队列
+    // block 中（GCD 不会在嵌套 run loop 内重入同一队列）。
+    [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:NO block:^(__unused NSTimer *timer) {
+        [self verify:NSProcessInfo.processInfo.arguments];
+    }];
 }
 - (void)verify:(NSArray *)args {
+    if ([args containsObject:@"ui-stall-test"]) { DYPlusRunUIStallRegression();return; }
+    if ([args containsObject:@"ui-log-test"]) { DYPlusRunUILogRegression();return; }
+    if ([args containsObject:@"seed-path-migration"]) { DYPlusSeedPathMigration();exit(0); }
+    if ([args containsObject:@"verify-path-migration"]) { DYPlusVerifyPathMigration();exit(0); }
+    if ([args containsObject:@"portal-probe"]) { DYPlusRunMediaPortalProbe(); exit(0); }
+    if ([args containsObject:@"portal-preview"]) { DYPlusShowMediaPortalPreview(self.window); return; }
+    if ([args containsObject:@"contrast-light"] || [args containsObject:@"contrast-dark"] || [args containsObject:@"contrast-gray"] || [args containsObject:@"contrast-dynamic"]) {
+        DYPlusShowGlassContrastPreview(self.window,[args containsObject:@"contrast-dark"],[args containsObject:@"contrast-dynamic"]); return;
+    }
+    if ([args containsObject:@"sheet-test"]) { [self verifySheet]; return; }
     if ([args containsObject:@"seed-retention"]) { DYPlusSeedCrashRetention(); exit(0); }
     if ([args containsObject:@"verify-retention"]) { DYPlusVerifyCrashRetention(); exit(0); }
     [UIView setAnimationsEnabled:NO];
@@ -39,6 +68,10 @@ static void Check(NSString *name, BOOL passed) {
     for(NSArray *section in catalog) for(DYPlusSettingItem *item in section) {
         if(!item.key)continue; Check([@"unique-" stringByAppendingString:item.key], ![keys containsObject:item.key]);[keys addObject:item.key];
     }
+    Check(@"comment-appearance-has-no-extra-choice", ![keys containsObject:@"DYYYCommentGlassAppearance"]);
+    Check(@"glass-material-has-no-plugin-clear-overrides", ![keys containsObject:@"DYYYCommentGlassClear"]
+        && ![keys containsObject:@"DYYYInnerNotiGlassClear"] && ![keys containsObject:@"DYYYSharePanelGlassClear"]
+        && ![keys containsObject:@"DYYYGlassTabBarClear"]);
     Check(@"home-six-categories", [self.settings tableView:self.settings.tableView numberOfRowsInSection:0] == 6);
     Check(@"single-about-entry", [self.settings tableView:self.settings.tableView numberOfRowsInSection:1] == 1);
     Check(@"public-home-title-douyinplus", [self.settings.title isEqual:@"DouYinPlus"]);
@@ -94,6 +127,9 @@ static void Check(NSString *name, BOOL passed) {
     }
     printf("UI SUMMARY: %lu PASS, 0 FAIL\n", (unsigned long)uiChecks); fflush(stdout);
     DYPlusRunCoreRegressionTests();
+    DYPlusRunLayoutRegression(self.window);
+    DYPlusRunCommentForegroundRegression(self.window);
+    if (@available(iOS 26.0, *)) DYPlusRunNotificationRegression(self.window);
     DYPlusRunRemoteHandlerRegression();
     if ([args containsObject:@"test"]) exit(0);
     [self.nav.topViewController loadViewIfNeeded];
@@ -109,6 +145,52 @@ static void Check(NSString *name, BOOL passed) {
         [UIView setAnimationsEnabled:YES];
     });
     printf("READY settings-preview\n");fflush(stdout);
+}
+
+- (void)verifySheet {
+    UIViewController *presenter = [UIViewController new];
+    presenter.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.window.rootViewController = presenter;
+    DYPlusPresentSettings(presenter);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        UINavigationController *navigation = (UINavigationController *)presenter.presentedViewController;
+        Check(@"sheet-presented-navigation", [navigation isKindOfClass:UINavigationController.class]
+            && [navigation.viewControllers.firstObject isKindOfClass:DYPlusSettingViewController.class]);
+        UISheetPresentationController *sheet = navigation.sheetPresentationController;
+        CGFloat expandedHeight = CGRectGetHeight(navigation.view.bounds);
+        Check(@"sheet-two-detents", sheet.detents.count == 2);
+        Check(@"sheet-starts-expanded", [sheet.selectedDetentIdentifier isEqual:UISheetPresentationControllerDetentIdentifierLarge]);
+        Check(@"sheet-grabber-and-vertical-animation", sheet.prefersGrabberVisible
+            && navigation.modalTransitionStyle == UIModalTransitionStyleCoverVertical);
+        id<UIAdaptivePresentationControllerDelegate> delegate = sheet.delegate;
+        Check(@"sheet-expanded-dismissal-blocked", ![delegate presentationControllerShouldDismiss:sheet]);
+        DYPlusPresentSettings(presenter);
+        Check(@"sheet-no-duplicate-presentation", presenter.presentedViewController == navigation);
+        [delegate presentationControllerDidAttemptToDismiss:sheet];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+            Check(@"sheet-collapses-without-closing", presenter.presentedViewController == navigation
+                && navigation.view.window == self.window
+                && [sheet.selectedDetentIdentifier isEqual:UISheetPresentationControllerDetentIdentifierMedium]);
+            Check(@"sheet-medium-can-dismiss", [delegate presentationControllerShouldDismiss:sheet]);
+            Check(@"sheet-downward-animation-updates-geometry", CGRectGetHeight(navigation.view.bounds) < expandedHeight - 44.0);
+            DYPlusSettingViewController *root = (DYPlusSettingViewController *)navigation.viewControllers.firstObject;
+            root.settingsIOBusy = YES;
+            Check(@"sheet-active-backup-blocks-dismissal", ![delegate presentationControllerShouldDismiss:sheet]);
+            root.settingsIOBusy = NO;
+            [sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge; }];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+                Check(@"sheet-expands-again", presenter.presentedViewController == navigation
+                    && [sheet.selectedDetentIdentifier isEqual:UISheetPresentationControllerDetentIdentifierLarge]);
+                Check(@"sheet-expanded-geometry-restored", fabs(CGRectGetHeight(navigation.view.bounds) - expandedHeight) < 1.0);
+                [navigation dismissViewControllerAnimated:YES completion:^{
+                    Check(@"sheet-dismissal-completes", presenter.presentedViewController == nil);
+                    printf("SHEET SUMMARY: %lu PASS, 0 FAIL\n", (unsigned long)uiChecks);
+                    fflush(stdout);
+                    exit(0);
+                }];
+            });
+        });
+    });
 }
 @end
 @interface DYPlusPreviewApp : UIResponder <UIApplicationDelegate>

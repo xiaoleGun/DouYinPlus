@@ -23,6 +23,24 @@
         }
         [defaults removeObjectForKey:oldKey];
     }
+    NSArray<NSString *> *retiredKeys = @[
+        @"DYYYFilterFeedHDR",
+        @"DYYYIPLabelVerticalOffset",
+        @"DYYYHideHotContainer",
+        @"DYYYHideGuideTipView",
+        @"DYYYHideDiscoverFeedEntry",
+        @"DYYYDoubleTapPip",
+        @"DYYYCopyText",
+        @"DYYYCopyOriginalText",
+        @"DYYYCopyShareLink",
+        @"DYYYEnableNoiseFilter",
+        @"DYYYNoiseFilterActive"
+    ];
+    for (NSString *retired in retiredKeys) {
+        if ([defaults objectForKey:retired] != nil) {
+            [defaults removeObjectForKey:retired];
+        }
+    }
     DYPlusConfigCacheInvalidate();
 }
 

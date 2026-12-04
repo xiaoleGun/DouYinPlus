@@ -64,12 +64,37 @@ static BOOL isIncognitoModeActive() {
 
 %end
 
-// 拦截搜索历史记录
+// 拦截搜索历史记录（兼容旧版 AWESearchHistoryStorage 与 41.3.0 AWESearchHistoryUtility）
 %hook AWESearchHistoryStorage
 
 - (void)saveSearchKeyword:(id)arg1 {
     if (isIncognitoModeActive()) {
         // 无痕模式下不记录搜索历史
+        return;
+    }
+    %orig;
+}
+
+%end
+
+%hook AWESearchHistoryUtility
+
++ (BOOL)p_saveSearchHistoryWord:(id)word scene:(id)scene historyKey:(id)key extraParams:(id)params {
+    if (isIncognitoModeActive()) {
+        return NO;
+    }
+    return %orig;
+}
+
++ (void)saveLocalHistory:(id)arg1 scene:(id)arg2 historyWord:(id)arg3 historyKey:(id)arg4 extraParams:(id)arg5 {
+    if (isIncognitoModeActive()) {
+        return;
+    }
+    %orig;
+}
+
++ (void)saveCloudHistory:(id)arg1 historyKey:(id)arg2 forException:(BOOL)arg3 extraParams:(id)arg4 completion:(id)completion {
+    if (isIncognitoModeActive()) {
         return;
     }
     %orig;

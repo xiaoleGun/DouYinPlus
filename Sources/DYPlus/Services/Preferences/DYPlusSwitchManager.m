@@ -62,7 +62,7 @@ static NSLock *settingsLock = nil;
         [[NSUserDefaults standardUserDefaults] setBool:[sender isOn] forKey:item.key];
         [[NSUserDefaults standardUserDefaults] synchronize];
 
-        // 处理特殊开关类型
+        // 处理特殊开关类型与依赖关系后再次刷新配置缓存，再广播变更通知
         DYPlusConfigCacheInvalidate();
         [self handleSpecialSwitchTypes:item sender:sender section:section tableView:tableView settingSections:settingSections];
 
@@ -86,6 +86,7 @@ static NSLock *settingsLock = nil;
                              tableView:tableView 
                       settingSections:settingSections];
 
+        DYPlusConfigCacheInvalidate();
         // 发送设置变更通知
         [self postSettingChangeNotification:item.key enabled:[sender isOn]];
 
@@ -132,6 +133,10 @@ static NSLock *settingsLock = nil;
             }
         } else if ([liquidGlassKeys containsObject:item.key]) {
             [self syncLinkedSwitch:@"DYYYisEnableCommentBlur" enabled:NO tableView:tableView settingSections:settingSections];
+        } else if ([item.key isEqualToString:@"DYYYEnabshijianjindu"]) {
+            [self syncLinkedSwitch:@"DYYYHideTimeProgress" enabled:NO tableView:tableView settingSections:settingSections];
+        } else if ([item.key isEqualToString:@"DYYYHideTimeProgress"]) {
+            [self syncLinkedSwitch:@"DYYYEnabshijianjindu" enabled:NO tableView:tableView settingSections:settingSections];
         }
     }
     
@@ -194,12 +199,13 @@ static NSLock *settingsLock = nil;
         // 获取当前section的items
         NSArray<DYPlusSettingItem *> *sectionItems = DYPlusVisibleSettingItems(tableView, section, settingSections);
         
-        // 先更新数据
+        // 先更新数据并失效缓存
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         for (NSString *key in keys) {
             [defaults setBool:enabled forKey:key];
         }
         [defaults synchronize];
+        DYPlusConfigCacheInvalidate();
         
         // 再更新UI
         for (NSUInteger row = 0; row < sectionItems.count; row++) {
@@ -233,18 +239,18 @@ static NSLock *settingsLock = nil;
         return;
     }
     
-    // 处理清屏功能子选项
+    // 处理清屏功能子选项：默认开启隐藏进度（仍可拖动），互斥移除进度
     if ([key isEqualToString:@"DYYYEnableFloatClearButton"]) {
         NSArray<NSString *> *subKeys = @[
             @"DYYYHideDanmaku",
-            @"DYYYEnabshijianjindu", 
             @"DYYYHideTimeProgress",
+            @"DYYYHideChapter",
             @"DYYYHideSlider",
             @"DYYYHideTabBar",
             @"DYYYHideSpeed"
         ];
-        // 注意：这里不再自动更新子开关，只在总开关开启时才更新
         if (enabled) {
+            [self syncLinkedSwitch:@"DYYYEnabshijianjindu" enabled:NO tableView:tableView settingSections:settingSections];
             [self updateSubSwitchesInSection:section 
                                     withKeys:subKeys 
                                      enabled:enabled
@@ -283,11 +289,6 @@ static NSLock *settingsLock = nil;
     else if ([key isEqualToString:@"DYYYShowDateTime"]) {
         [self updateDateTimeFormatSubSwitchesUI:section enabled:enabled tableView:tableView settingSections:settingSections];
     }
-    // 处理复制功能子选项
-    else if ([key isEqualToString:@"DYYYCopyText"]) {
-        NSArray<NSString *> *subKeys = @[@"DYYYCopyOriginalText", @"DYYYCopyShareLink"];
-        [self updateSubSwitchesInSection:section withKeys:subKeys enabled:enabled tableView:tableView settingSections:settingSections];
-    }
     // 处理双击功能子选项
     else if ([key isEqualToString:@"DYYYEnableDoubleOpenAlertController"]) {
         NSArray<NSString *> *subKeys = @[
@@ -296,7 +297,7 @@ static NSLock *settingsLock = nil;
             @"DYYYDoubleTapCopyDesc", 
             @"DYYYDoubleTapComment", 
             @"DYYYDoubleTapLike", 
-            @"DYYYDoubleTapPip",
+            @"DYYYEnablePipPlayer",
             @"DYYYDoubleTapshowSharePanel", 
             @"DYYYDoubleTapshowDislikeOnVideo", 
             @"DYYYDoubleInterfaceDownload"
@@ -321,6 +322,10 @@ static NSLock *settingsLock = nil;
     @try {
         [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:targetKey];
         [[NSUserDefaults standardUserDefaults] synchronize];
+        DYPlusConfigCacheInvalidate();
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
+                                                            object:nil
+                                                          userInfo:@{@"key": targetKey, @"value": @(enabled)}];
 
         // 遍历所有 section，找到对应的开关并刷新 UI
         for (NSInteger sec = 0; sec < (NSInteger)settingSections.count; sec++) {
@@ -512,13 +517,11 @@ static NSLock *settingsLock = nil;
 - (void)handleABTestBlockEnabled:(BOOL)enabled {
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:@"DYYYABTestBlockEnabled"];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    [DYPlusManager showToast:enabled ? @"已启用ABTest拦截" : @"已关闭ABTest拦截"];
 }
 
 - (void)handleABTestPatchEnabled:(BOOL)enabled {
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:@"DYYYABTestPatchEnabled"];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    [DYPlusManager showToast:enabled ? @"已启用ABTest补丁模式" : @"已关闭ABTest补丁模式"];
 }
 
 - (void)showToastForItem:(DYPlusSettingItem *)item enabled:(BOOL)enabled {
@@ -529,12 +532,6 @@ static NSLock *settingsLock = nil;
     }
     else if ([item.key isEqualToString:@"DYYYisDarkKeyBoard"]) {
         message = enabled ? @"深色键盘已启用" : @"深色键盘已关闭";
-    }
-    else if ([item.key isEqualToString:@"DYYYEnableVideoHighestQuality"]) {
-        message = enabled ? @"默认最高画质已启用" : @"默认最高画质已关闭";
-    }
-    else if ([item.key isEqualToString:@"DYYYEnableNoiseFilter"]) {
-        message = enabled ? @"视频降噪增强已启用" : @"视频降噪增强已关闭";
     }
     else if ([item.key isEqualToString:@"DYYYisEnableAutoPlay"]) {
         message = enabled ? @"自动播放已启用，重启应用生效" : @"自动播放已关闭";
@@ -564,38 +561,13 @@ static NSLock *settingsLock = nil;
 }
 
 - (void)postSettingChangeNotification:(NSString *)key enabled:(BOOL)enabled {
-    // 主动发送设置变更通知，确保清屏按钮、隐藏功能、倍速按钮等立即响应
-    NSArray *notificationKeys = @[
-        // 清屏相关
-        @"DYYYEnableFloatClearButton",
-        @"DYYYEnableFloatClearButtonSize",
-        @"DYYYCustomAlbumSizeLarge",
-        @"DYYYCustomAlbumSizeMedium",
-        @"DYYYCustomAlbumSizeSmall",
-        @"DYYYCustomAlbumImagePath",
-        @"DYYYEnableCustomAlbum",
-        @"DYYYHideTabBar",
-        @"DYYYHideDanmaku",
-        @"DYYYHideSlider",
-        // 隐藏底栏背景联动
-        @"DYYYisHiddenBottomBg",
-        // 倍速相关
-        @"DYYYEnableFloatSpeedButton",
-        @"DYYYSpeedSettings",
-        @"DYYYSpeedButtonShowX",
-        @"DYYYSpeedButtonSize",
-        // 玻璃面板实时刷新
-        DYPlusKeySharePanelGlass,
-        DYPlusKeySharePanelGlassClear,
-        DYPlusKeyInnerNotiGlass,
-        DYPlusKeyInnerNotiGlassClear
-    ];
-    
-    if ([notificationKeys containsObject:key] || [key hasPrefix:@"DYYYHide"]) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
-                                                            object:nil
-                                                          userInfo:@{@"key": key, @"value": @(enabled)}];
+    if (key.length == 0) {
+        return;
     }
+    // 统一广播配置变更通知，确保全屏、玻璃、进度与隐藏规则均能即时刷新
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
+                                                        object:nil
+                                                      userInfo:@{@"key": key, @"value": @(enabled)}];
 }
 
 @end

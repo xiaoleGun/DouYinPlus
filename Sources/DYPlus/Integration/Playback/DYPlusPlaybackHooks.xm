@@ -1,5 +1,7 @@
 #import "Core/Runtime/DYPlusRuntime.h"
-#import "Integration/Common/DYPlusHookShared.h"
+#import "Integration/Common/DYPlusMainHooksShared.h"
+#import "Core/UI/DYPlusUIContext.h"
+#import <objc/runtime.h>
 
 %hook AWELongVideoControlModel
 - (bool)allowDownload {
@@ -16,6 +18,7 @@
 %hook AWEPlayInteractionProgressContainerView
 - (void)layoutSubviews {
 	%orig;
+    DYPlusScheduleInformationForView(self);
 	if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
 		for (UIView *subview in self.subviews) {
 			if ([subview class] == [UIView class]) {
@@ -29,6 +32,7 @@
 %hook AWEDPlayerProgressContainerView
 - (void)layoutSubviews {
     %orig;
+    DYPlusScheduleInformationForView(self);
     if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
         for (UIView *subview in self.subviews) {
             if ([subview isMemberOfClass:[UIView class]]) {
@@ -49,6 +53,7 @@
 
 %hook AFDFastSpeedView
 - (void)layoutSubviews {
+    DYPlusPrepareFastSpeedLayout(self);
     %orig;
     if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
         for (UIView *subview in self.subviews) {
@@ -57,7 +62,58 @@
             }
         }
     }
+    DYPlusRefreshFastSpeedLayout(self);
 }
+- (void)didMoveToWindow {
+    %orig;
+    DYPlusRefreshFastSpeedLayout(self);
+}
+- (void)setFrame:(CGRect)frame {
+    DYPlusPrepareFastSpeedLayout(self);
+    %orig(frame);
+    DYPlusRefreshFastSpeedLayout(self);
+}
+- (void)setCenter:(CGPoint)center {
+    DYPlusPrepareFastSpeedLayout(self);
+    %orig(center);
+    DYPlusRefreshFastSpeedLayout(self);
+}
+- (void)setHidden:(BOOL)hidden {
+    %orig(hidden);
+    DYPlusRefreshFastSpeedLayout(self);
+}
+%end
+
+@interface DYPlusAlbumProgressLayout : UIView @end
+%group DYPlusAlbumProgressUpdates
+%hook DYPlusAlbumProgressLayout
+- (void)layoutSubviews {
+    %orig;
+    DYPlusScheduleInformationForView(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    DYPlusScheduleInformationForView(self);
+}
+%end
+%end
+
+%group DYPlusFastSpeedNativeUpdates
+%hook AFDFastSpeedView
+- (void)updateUIIfFastSpeed:(BOOL)fast shouldDragEnterPureMode:(BOOL)drag text:(id)text {
+    DYPlusSetPlaybackOverlayActive(fast || dyplusLongPressLockedSpeedActive);
+    DYPlusPrepareFastSpeedLayout(self);
+    %orig(fast, drag, text);
+    [self layoutIfNeeded];
+    DYPlusRefreshFastSpeedLayout(self);
+}
+- (void)updateSpeedLockBottomWithText:(id)text Type:(NSInteger)type {
+    DYPlusPrepareFastSpeedLayout(self);
+    %orig(text, type);
+    [self layoutIfNeeded];
+    DYPlusRefreshFastSpeedLayout(self);
+}
+%end
 %end
 
 %hook AWEPlayInteractionCoCreatorNewInfoView
@@ -323,39 +379,105 @@
 
 	if (DYPlusCachedBool(@"DYYYHideInteractionSearch")) {
 		[self removeFromSuperview];
+		DYPlusRefreshFeedInformationOverlays();
 		return;
 	}
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)didMoveToSuperview {
+    %orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL changed = (self.hidden != hidden);
+    %orig(hidden);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    BOOL changed = (fabs(self.alpha - alpha) > 0.001);
+    %orig(alpha);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
 }
 
 %end
+
+// 40.7.0 的独立拍同款入口与新版推荐栏；不依赖它们必须装进信息栈。
+@interface AWEFeedSameStyleShootView : UIView
+@end
+@interface AWEFeedBottomBarRelatedSearchTipView : UIView
+@end
+%group DYPlusBottomActionViews
+%hook AWEFeedSameStyleShootView
+- (void)layoutSubviews {
+    DYPlusPrepareFullscreenInformationLayout(self);
+    %orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)didMoveToSuperview {
+    %orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL changed = (self.hidden != hidden);
+    %orig(hidden);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    BOOL changed = (fabs(self.alpha - alpha) > 0.001);
+    %orig(alpha);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
+}
+%end
+%hook AWEFeedBottomBarRelatedSearchTipView
+- (void)layoutSubviews {
+    DYPlusPrepareFullscreenInformationLayout(self);
+    %orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)didMoveToSuperview {
+    %orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL changed = (self.hidden != hidden);
+    %orig(hidden);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    BOOL changed = (fabs(self.alpha - alpha) > 0.001);
+    %orig(alpha);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
+}
+%end
+%end
+
+static char kDYPlusDescriptionOffsetAppliedKey;
 
 %hook AWEPlayInteractionDescriptionScrollView
 
 - (void)layoutSubviews {
 	%orig;
 
-	// 重置当前视图的变换矩阵，确保从初始状态开始调整
-	self.transform = CGAffineTransformIdentity;
-
-	// 从用户设置中获取描述文本的垂直偏移量
+	// 从用户设置中获取描述文本的垂直偏移量，避免无偏移时覆写父层与自身 transform
 	NSString *descriptionOffsetValue = DYPlusPreferenceString(@"DYYYDescriptionVerticalOffset");
-	CGFloat verticalOffset = 0;
-	if (descriptionOffsetValue.length > 0) {
-		verticalOffset = [descriptionOffsetValue floatValue];
+	CGFloat verticalOffset = descriptionOffsetValue.length > 0 ? [descriptionOffsetValue floatValue] : 0.0;
+	UIView *grandParentView = self.superview ? self.superview.superview : nil;
+	if (!grandParentView) {
+		return;
 	}
-
-	// 获取父视图和祖父视图
-	UIView *parentView = self.superview;
-	UIView *grandParentView = nil;
-
-	if (parentView) {
-		grandParentView = parentView.superview;
-	}
-
-	// 如果找到祖父视图且用户设置了垂直偏移，则应用位移变换
-	if (grandParentView && verticalOffset != 0) {
-		CGAffineTransform translationTransform = CGAffineTransformMakeTranslation(0, verticalOffset);
-		grandParentView.transform = translationTransform;
+	if (verticalOffset != 0) {
+		CGAffineTransform currentBase = DYPlusInformationOriginalTransform(grandParentView);
+		CGAffineTransform wanted = CGAffineTransformMakeTranslation(0, verticalOffset);
+		if (!CGAffineTransformEqualToTransform(currentBase, wanted)) {
+			grandParentView.transform = wanted;
+		}
+		objc_setAssociatedObject(grandParentView, &kDYPlusDescriptionOffsetAppliedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	} else if ([objc_getAssociatedObject(grandParentView, &kDYPlusDescriptionOffsetAppliedKey) boolValue]) {
+		objc_setAssociatedObject(grandParentView, &kDYPlusDescriptionOffsetAppliedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		CGAffineTransform currentBase = DYPlusInformationOriginalTransform(grandParentView);
+		if (!CGAffineTransformIsIdentity(currentBase)) {
+			grandParentView.transform = CGAffineTransformIdentity;
+		}
 	}
 }
 
@@ -406,3 +528,15 @@
 	%orig;
 }
 %end
+
+%ctor {
+    %init;
+    Class speed = NSClassFromString(@"AFDFastSpeedView");
+    Class album=NSClassFromString(@"AWEGCPAlbumProgressContainer");
+    if (album && [album isSubclassOfClass:UIView.class]) %init(DYPlusAlbumProgressUpdates,DYPlusAlbumProgressLayout=album);
+    Method update = class_getInstanceMethod(speed, @selector(updateUIIfFastSpeed:shouldDragEnterPureMode:text:));
+    Method lock = class_getInstanceMethod(speed, @selector(updateSpeedLockBottomWithText:Type:));
+    if (update && lock && strcmp(method_getTypeEncoding(update), "v32@0:8B16B20@24") == 0
+        && strcmp(method_getTypeEncoding(lock), "v32@0:8@16q24") == 0) %init(DYPlusFastSpeedNativeUpdates);
+    if (NSClassFromString(@"AWEFeedSameStyleShootView") && NSClassFromString(@"AWEFeedBottomBarRelatedSearchTipView")) %init(DYPlusBottomActionViews);
+}

@@ -14,8 +14,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)showSliderForItem:(DYPlusSettingItem *)item fromIndexPath:(NSIndexPath *)indexPath;
 - (void)showSpeedPickerForItem:(DYPlusSettingItem *)item fromIndexPath:(NSIndexPath *)indexPath;
 - (void)switchToggled:(UISwitch *)sender;
-- (void)updateClearButtonSubSwitchesUI:(NSInteger)section enabled:(BOOL)enabled;
-- (void)updateLongPressSubSwitchesUI:(NSInteger)section enabled:(BOOL)enabled;
 - (void)textFieldDidChange:(UITextField *)textField;
 - (void)avatarTextFieldDidChange:(UITextField *)textField;
 - (void)headerTapped:(UIButton *)sender;

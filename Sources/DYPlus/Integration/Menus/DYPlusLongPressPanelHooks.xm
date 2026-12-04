@@ -630,8 +630,11 @@
           NSString *shortId = author.shortID ?: @"";
           // 创建当前用户的过滤格式 "nickname-shortid"
           NSString *currentUserFilter = [NSString stringWithFormat:@"%@-%@", nickname, shortId];
-          // 获取保存的过滤用户列表
-          NSString *savedUsers = DYPlusPreferenceString(@"DYYYfilterUsers") ?: @"";
+          // 获取保存的过滤用户列表（兼容大小写键名）
+          NSString *savedUsers = DYPlusPreferenceString(@"DYYYFilterUsers");
+          if (savedUsers.length == 0) {
+              savedUsers = DYPlusPreferenceString(@"DYYYfilterUsers") ?: @"";
+          }
           NSArray *userArray = [savedUsers length] > 0 ? [savedUsers componentsSeparatedByString:@","] : @[];
           BOOL userExists = NO;
           for (NSString *userInfo in userArray) {
@@ -654,8 +657,10 @@
             DYPlusKeywordListView *keywordListView = [[DYPlusKeywordListView alloc] initWithTitle:@"过滤用户列表" keywords:userArray];
             keywordListView.onConfirm = ^(NSArray *users) {
               NSString *userString = [users componentsJoinedByString:@","];
+              [[NSUserDefaults standardUserDefaults] setObject:userString forKey:@"DYYYFilterUsers"];
               [[NSUserDefaults standardUserDefaults] setObject:userString forKey:@"DYYYfilterUsers"];
               [[NSUserDefaults standardUserDefaults] synchronize];
+              DYPlusConfigCacheInvalidate();
               [DYPlusManager showToast:@"过滤用户列表已更新"];
             };
             [keywordListView show];
@@ -685,8 +690,10 @@
             }
             // 保存更新后的列表
             NSString *updatedUserString = [updatedUsers componentsJoinedByString:@","];
+            [[NSUserDefaults standardUserDefaults] setObject:updatedUserString forKey:@"DYYYFilterUsers"];
             [[NSUserDefaults standardUserDefaults] setObject:updatedUserString forKey:@"DYYYfilterUsers"];
             [[NSUserDefaults standardUserDefaults] synchronize];
+            DYPlusConfigCacheInvalidate();
           }]];
           
           UIViewController *topVC = [DYPlusManager getActiveTopController];

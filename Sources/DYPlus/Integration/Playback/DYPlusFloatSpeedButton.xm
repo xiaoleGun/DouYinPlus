@@ -184,12 +184,18 @@ void updateSpeedButtonVisibility() {
         self.userInteractionEnabled = YES;
         self.isResponding = YES;
         
-        // 状态检查定时器
+        // 状态检查定时器（弱持有 self，避免循环引用）
+        __weak __typeof__(self) weakSelf = self;
         self.statusCheckTimer = [NSTimer scheduledTimerWithTimeInterval:60.0
-                                                                 target:self
-                                                               selector:@selector(checkAndRecoverButtonStatus)
-                                                               userInfo:nil
-                                                                repeats:YES];
+                                                                repeats:YES
+                                                                  block:^(NSTimer *timer) {
+            __strong __typeof__(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                [timer invalidate];
+                return;
+            }
+            [strongSelf checkAndRecoverButtonStatus];
+        }];
         [[NSRunLoop mainRunLoop] addTimer:self.statusCheckTimer forMode:NSRunLoopCommonModes];
         
         [self setupGestureRecognizers];

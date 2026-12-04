@@ -122,7 +122,7 @@ void DYPlusRunCoreRegressionTests(void) {
     Require(@"douyinplus-v1-compatible", [Decode(envelope).preferences isEqual:original]);
     envelope[@"DYPlusArchiveVersion"] = @1;
     Require(@"reject-ambiguous-brand-markers", Decode(envelope) == nil);
-    Require(@"legacy-data-directory-kept", [[DYPlusPaths dyplusRootDir].lastPathComponent isEqual:@"DYYY"]);
+    Require(@"default-output-directory-is-dyplus", [[DYPlusPaths dyplusRootDir].lastPathComponent isEqual:@"DYPlus"]);
     Require(@"archive-roundtrip-binary-date-nesting", [archive.preferences isEqual:original]);
     Require(@"archive-roundtrip-icons", [archive.icons[@"like_before.png"] isEqual:png]);
     Require(@"legacy-json-compatible", [Decode(@{@"DYYYBool":@YES, @"DYYYText":@"x"}).preferences isEqual:@{@"DYYYBool":@YES, @"DYYYText":@"x"}]);

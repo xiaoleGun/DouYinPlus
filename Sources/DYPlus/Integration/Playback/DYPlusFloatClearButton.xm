@@ -310,22 +310,33 @@ static void initTargetClassNames(void) {
 }
 - (void)startPeriodicCheck {
 	[self.checkTimer invalidate];
+	__weak __typeof__(self) weakSelf = self;
 	self.checkTimer = [NSTimer scheduledTimerWithTimeInterval:0.2
 							  repeats:YES
 							    block:^(NSTimer *timer) {
-							      if (self.isElementsHidden) {
-								      [self hideUIElements];
+							      __strong __typeof__(weakSelf) strongSelf = weakSelf;
+							      if (!strongSelf) {
+								      [timer invalidate];
+								      return;
+							      }
+							      if (strongSelf.isElementsHidden) {
+								      [strongSelf hideUIElements];
 							      }
 							    }];
 }
 - (void)resetFadeTimer {
 	[self.fadeTimer invalidate];
+	__weak __typeof__(self) weakSelf = self;
 	self.fadeTimer = [NSTimer scheduledTimerWithTimeInterval:3.0
 							 repeats:NO
 							   block:^(NSTimer *timer) {
+							     __strong __typeof__(weakSelf) strongSelf = weakSelf;
+							     if (!strongSelf) {
+								     return;
+							     }
 							     [UIView animateWithDuration:0.3
 									      animations:^{
-										self.alpha = 0.5;  // 变为半透明
+										strongSelf.alpha = 0.5;  // 变为半透明
 									      }];
 							   }];
 	// 交互时变为完全不透明
@@ -459,8 +470,33 @@ static void initTargetClassNames(void) {
     }
 }
 
+static BOOL DYPlusIsClearableProgressContainer(UIView *view) {
+    if (!view) {
+        return NO;
+    }
+    NSString *className = NSStringFromClass(view.class);
+    return [className isEqualToString:@"AWEPlayInteractionProgressContainerView"] ||
+           [className isEqualToString:@"AWEDPlayerProgressContainerView"] ||
+           [className isEqualToString:@"AWEGCPAlbumProgressContainer"] ||
+           [className isEqualToString:@"POIMediaPlayerAlbumProgressContainerView"];
+}
+
+static void DYPlusSyncHiddenVideoProgressSliderAlpha(UIView *root) {
+    if (!root || !DYPlusCachedBool(@"DYYYHideVideoProgress")) {
+        return;
+    }
+    Class sliderClass = NSClassFromString(@"AWEFeedProgressSlider");
+    if (sliderClass && [root isKindOfClass:sliderClass]) {
+        root.alpha = 0.0;
+        return;
+    }
+    for (UIView *subview in root.subviews) {
+        DYPlusSyncHiddenVideoProgressSliderAlpha(subview);
+    }
+}
+
 - (void)restoreAWEPlayInteractionProgressContainerView {
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnabshijianjindu"] || [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideTimeProgress"]) {
+	if (DYPlusCachedBool(@"DYYYEnabshijianjindu") || DYPlusCachedBool(@"DYYYHideTimeProgress")) {
         for (UIWindow *window in [UIApplication sharedApplication].windows) {
             [self recursivelyRestoreAWEPlayInteractionProgressContainerViewInView:window];
         }
@@ -468,14 +504,15 @@ static void initTargetClassNames(void) {
 }
 
 - (void)recursivelyRestoreAWEPlayInteractionProgressContainerViewInView:(UIView *)view {
-    if ([view isKindOfClass:NSClassFromString(@"AWEPlayInteractionProgressContainerView")]) {
-		if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnabshijianjindu"]) {
+    if (DYPlusIsClearableProgressContainer(view)) {
+		if (DYPlusCachedBool(@"DYYYEnabshijianjindu")) {
 			// 如果设置了移除时间进度条，直接显示
 			view.hidden = NO;
 		} else {
 			// 恢复透明度
     		view.alpha = DYGetGlobalAlpha();
 		}
+        DYPlusSyncHiddenVideoProgressSliderAlpha(view);
         return;
     }
 
@@ -506,7 +543,7 @@ static void initTargetClassNames(void) {
 }
 
 - (void)hideAWEPlayInteractionProgressContainerView {
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnabshijianjindu"] || [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideTimeProgress"]) {
+    if (DYPlusCachedBool(@"DYYYEnabshijianjindu") || DYPlusCachedBool(@"DYYYHideTimeProgress")) {
             for (UIWindow *window in [UIApplication sharedApplication].windows) {
                     [self recursivelyHideAWEPlayInteractionProgressContainerViewInView:window];
                 }
@@ -514,8 +551,8 @@ static void initTargetClassNames(void) {
 }
 
 - (void)recursivelyHideAWEPlayInteractionProgressContainerViewInView:(UIView *)view {
-    if ([view isKindOfClass:NSClassFromString(@"AWEPlayInteractionProgressContainerView")]) {
-		if([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnabshijianjindu"]) {
+    if (DYPlusIsClearableProgressContainer(view)) {
+		if(DYPlusCachedBool(@"DYYYEnabshijianjindu")) {
 			// 如果设置了移除时间进度条
 			view.hidden = YES;
 		} else {
@@ -659,6 +696,18 @@ static void initTargetClassNames(void) {
 		[hideButton hideUIElements];
 	}
 	%orig;
+}
+- (void)configWithModel:(id)model {
+	if (hideButton && hideButton.isElementsHidden) {
+		[hideButton hideUIElements];
+	}
+	%orig(model);
+}
+- (void)configureWithModel:(id)model {
+	if (hideButton && hideButton.isElementsHidden) {
+		[hideButton hideUIElements];
+	}
+	%orig(model);
 }
 %end
 %hook UIViewController

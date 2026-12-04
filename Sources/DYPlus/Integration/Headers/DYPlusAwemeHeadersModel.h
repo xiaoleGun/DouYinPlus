@@ -42,6 +42,17 @@
 @end
 
 
+@interface AWEVideoBSModel : NSObject
+@property (nonatomic, copy) NSString *gearName;
+@property (nonatomic, strong) NSNumber *qualityType;
+@property (nonatomic, strong) NSNumber *bitrate;
+@property (nonatomic, strong) NSNumber *videoBitrate;
+@property (nonatomic, strong) NSNumber *realBitrate;
+@property (nonatomic, copy) NSString *vGearTag;
+@property (nonatomic, strong) AWEURLModel *playAddr;
+@end
+
+
 @interface AWEVideoModel : NSObject
 @property(nonatomic, strong) AWEURLModel *playLowBitURL;
 @property(retain, nonatomic) AWEURLModel *playURL;

@@ -1,6 +1,7 @@
 #import "UI/Components/DYPlusFilterSettingsView.h"
 #import "Services/Media/DYPlusManager.h"
 #import "Core/UI/DYPlusTheme.h"
+#import "Core/UI/DYPlusUIContext.h"
 
 @interface DYPlusFilterSettingsView ()
 
@@ -25,7 +26,7 @@
 @implementation DYPlusFilterSettingsView
 
 - (instancetype)initWithTitle:(NSString *)title text:(NSString *)text {
-  if (self = [super initWithFrame:UIScreen.mainScreen.bounds]) {
+  if (self = [super initWithFrame:DYPlusActiveWindowBounds()]) {
     _text = text ?: @"";
     _selectedText = [NSMutableString string];
     _characterButtons = [NSMutableArray array];
@@ -34,6 +35,7 @@
     _isSelecting = NO;
     
     self.backgroundColor = DYPlusThemeBackgroundColor();
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
     BOOL isDarkMode = DYPlusThemeIsDark();
 
@@ -41,18 +43,17 @@
     self.blurView = [[UIVisualEffectView alloc]
         initWithEffect:[UIBlurEffect effectWithStyle:DYPlusThemeBlurStyle()]];
     self.blurView.frame = self.bounds;
+    self.blurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.blurView.alpha = DYPlusThemeBlurAlpha();
     [self addSubview:self.blurView];
 
     // 创建内容视图 - 根据模式设置背景色
     self.contentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 400)];
-    CGFloat screenHeight = UIScreen.mainScreen.bounds.size.height;
-    self.contentView.center = CGPointMake(self.frame.size.width / 2, screenHeight / 3);
+    self.contentView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     self.contentView.backgroundColor = DYPlusThemeSurfaceColor();
     self.contentView.layer.cornerRadius = 12;
     self.contentView.layer.masksToBounds = YES;
     self.contentView.alpha = 0;
-    self.contentView.transform = CGAffineTransformMakeScale(0.8, 0.8);
     [self addSubview:self.contentView];
 
     // 主标题 - 根据模式设置文本颜色
@@ -133,12 +134,11 @@
     [self.confirmButton addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
     [buttonContainer addSubview:self.confirmButton];
 
-    // 更新内容视图位置
-    CGRect frame = self.contentView.frame;
-    frame.size.height = buttonContainer.frame.origin.y + buttonContainer.frame.size.height - 80;
-    self.contentView.frame = frame;
-    self.contentView.center = CGPointMake(self.frame.size.width / 2, screenHeight / 2);
+    // 更新内容视图位置后再应用缩放，避免 transform 与 frame 相互干扰
+    self.contentView.bounds = CGRectMake(0, 0, 300, buttonContainer.frame.origin.y + buttonContainer.frame.size.height);
+    self.contentView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     self.originalFrame = self.contentView.frame;
+    self.contentView.transform = CGAffineTransformMakeScale(0.8, 0.8);
   }
   return self;
 }
@@ -363,13 +363,28 @@
 #pragma mark - Show/Dismiss Methods
 
 - (void)show {
-  UIWindow *window = [UIApplication sharedApplication].keyWindow;
+  UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
+  if (!window) {
+    return;
+  }
+  self.frame = window.bounds;
+  self.blurView.frame = self.bounds;
+  CGPoint center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+  self.contentView.center = center;
+  CGSize contentSize = self.contentView.bounds.size;
+  self.originalFrame = CGRectMake(center.x - contentSize.width * 0.5, center.y - contentSize.height * 0.5, contentSize.width, contentSize.height);
   [window addSubview:self];
   
   [UIView animateWithDuration:0.12 animations:^{
     self.contentView.alpha = 1.0;
     self.contentView.transform = CGAffineTransformIdentity;
   }];
+}
+
+- (void)showWithConfirmBlock:(void (^)(NSString *selectedText))confirmBlock cancelBlock:(nullable void (^)(void))cancelBlock {
+  self.onConfirm = confirmBlock;
+  self.onCancel = cancelBlock;
+  [self show];
 }
 
 - (void)dismiss {

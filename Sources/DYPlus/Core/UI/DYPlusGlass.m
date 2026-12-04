@@ -6,20 +6,18 @@ static char kDYPlusGlassClearKey;
 static char kDYPlusGlassStyleKey;
 
 static const CGFloat kDYPlusGlassAnimationDuration = 0.25;
-static const CGFloat kDYPlusGlassDarkTintAlpha = 0.30;
-
-UIColor *DYPlusGlassTintForStyle(UIUserInterfaceStyle style) {
-    if (style != UIUserInterfaceStyleDark) return nil;
-    return [UIColor colorWithWhite:0.0 alpha:kDYPlusGlassDarkTintAlpha];
+UIColor *DYPlusGlassTintForStyle(__unused UIUserInterfaceStyle style) {
+    // 透明度/色调交给 iOS 的 Liquid Glass 偏好，不按宿主主题再压暗一层。
+    return nil;
 }
 
-UIGlassEffect *DYPlusGlassMakeEffect(BOOL clear,
-                                   UIUserInterfaceStyle style,
+UIGlassEffect *DYPlusGlassMakeEffect(__unused BOOL clear,
+                                   __unused UIUserInterfaceStyle style,
                                    BOOL interactive)
     API_AVAILABLE(ios(26.0)) {
-    UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
-        clear ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
-    if (clear) effect.tintColor = DYPlusGlassTintForStyle(style);
+    // regular 是系统自适应材质，包含 iOS 26.1+ 的清透/色调设置。
+    // UIGlassEffectStyleClear 是开发者专用固定变体，不等于系统的“清透”偏好。
+    UIGlassEffect *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
     effect.interactive = interactive;
     return effect;
 }

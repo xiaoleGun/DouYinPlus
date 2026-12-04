@@ -18,6 +18,7 @@ EXPECTED_DUPLICATES = {
     ("AWECommentContainerViewController", "-", "viewDidDisappear:"): 4,
     ("AWECommentContainerViewController", "-", "viewDidLayoutSubviews"): 3,
     ("AWECommentContainerViewController", "-", "viewWillAppear:"): 4,
+    ("AWECommentContainerViewController", "-", "viewWillDisappear:"): 2,
     ("AWECommentInputBackgroundView", "-", "didMoveToWindow"): 2,
     ("AWECommentInputBackgroundView", "-", "layoutSubviews"): 3,
     ("AWECommentMiniEmoticonPanelView", "-", "layoutSubviews"): 2,
@@ -29,6 +30,9 @@ EXPECTED_DUPLICATES = {
     ("AWEIMFeedVideoQuickReplayInputViewController", "-", "viewDidLayoutSubviews"): 2,
     ("AWEListKitMagicCollectionView", "-", "layoutSubviews"): 2,
     ("AWENormalModeTabBar", "-", "layoutSubviews"): 2,
+    # 几何/显隐由原生底栏与玻璃边界分别处理，均在 %orig 后刷新。
+    ("AWENormalModeTabBar", "-", "didMoveToWindow"): 2,
+    ("AWENormalModeTabBar", "-", "setHidden:"): 2,
     ("AWENormalModeTabBarBadgeContainerView", "-", "layoutSubviews"): 2,
     ("AWENormalModeTabBarTextView", "-", "layoutSubviews"): 2,
     ("AWEPlayInteractionViewController", "-", "onVideoPlayerViewDoubleClicked:"): 2,
@@ -37,8 +41,11 @@ EXPECTED_DUPLICATES = {
     ("AWEPlayInteractionViewController", "-", "viewDidLayoutSubviews"): 2,
     ("AWEPlayInteractionViewController", "-", "viewWillAppear:"): 2,
     ("UILabel", "-", "setText:"): 2,
+    # 评论和通知前景各自以关联作用域过滤，按 %orig 串联，互不接管对方的文字。
+    ("UILabel", "-", "setTextColor:"): 2,
+    ("UILabel", "-", "setAttributedText:"): 2,
     # 分享玻璃、评论玻璃及通用主题各持有独立状态，按 %orig 串联。
-    ("UIView", "-", "setBackgroundColor:"): 3,
+    ("UIView", "-", "setBackgroundColor:"): 4,
 }
 
 DELAYED_LONG_PRESS_HOOKS = {

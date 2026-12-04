@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
+#import "Core/Utilities/DYPlusUtils.h"
 #import "Services/Media/DYPlusManager.h"
 #import "Integration/Headers/DYPlusAwemeHeaders.h"
 
@@ -195,498 +197,188 @@
 }
 %end
 
-%hook AWEPlayerPlayControlHandler
+typedef NS_ENUM(NSInteger, DYPlusVideoQualityMode) {
+    DYPlusVideoQualityModeNone = 0,
+    DYPlusVideoQualityModeHighest,
+    DYPlusVideoQualityModeOriginal,
+    DYPlusVideoQualityMode1080p,
+    DYPlusVideoQualityMode720p,
+};
 
-%property (nonatomic, strong) AVAudioUnitEQ *audioEQ;
-%property (nonatomic, strong) AVAudioUnitReverb *reverb;
-%property (nonatomic, assign) BOOL noiseFilterEnabled;
-%property (nonatomic, strong) UIButton *qualityButton;
-%property (nonatomic, strong) NSArray *availableQualities;
-%property (nonatomic, assign) NSInteger currentQualityIndex;
-
-- (void)setupAVPlayerItem:(AVPlayerItem *)item {
-	%orig;
-	
-	// 在视频准备完成时，获取所有可用清晰度
-	id videoModel = [self valueForKey:@"videoModel"];
-	if (!videoModel) return;
-	
-	// 获取视频URL模型
-	AWEURLModel *urlModel = [videoModel valueForKey:@"videoURLModel"];
-	if (!urlModel || !urlModel.originURLList || urlModel.originURLList.count == 0) return;
-	
-	// 解析可用的清晰度选项
-	[self parseAvailableQualities:urlModel];
-	
-	// 添加清晰度选择按钮
-	[self addQualityButton];
-	
-	// 应用用户设置的默认清晰度
-	[self applyDefaultQuality:item];
+static DYPlusVideoQualityMode DYPlusPreferredVideoQualityMode(void) {
+    if (DYPlusCachedBool(@"DYYYDefaultQualityOriginal")) return DYPlusVideoQualityModeOriginal;
+    if (DYPlusCachedBool(@"DYYYDefaultQuality1080p")) return DYPlusVideoQualityMode1080p;
+    if (DYPlusCachedBool(@"DYYYDefaultQuality720p")) return DYPlusVideoQualityMode720p;
+    if (DYPlusCachedBool(@"DYYYEnableVideoHighestQuality") || DYPlusCachedBool(@"DYYYDefaultQualityBest")) {
+        return DYPlusVideoQualityModeHighest;
+    }
+    return DYPlusVideoQualityModeNone;
 }
 
-%new
-- (void)parseAvailableQualities:(AWEURLModel *)urlModel {
-	// 方法实现保持不变
-	NSMutableArray *qualities = [NSMutableArray array];
-	NSArray *urls = urlModel.originURLList;
-	
-	// 检查是否有原画清晰度
-	for (NSString *url in urls) {
-		if ([url containsString:@"original"] || [url containsString:@"source"]) {
-			[qualities addObject:@{
-				@"title": @"原画",
-				@"url": url,
-				@"type": @"original"
-			}];
-			break;
-		}
-	}
-	
-	// 检查是否有1080P清晰度
-	for (NSString *url in urls) {
-		if ([url containsString:@"1080"] || [url containsString:@"FHD"]) {
-			[qualities addObject:@{
-				@"title": @"1080P",
-				@"url": url,
-				@"type": @"1080p"
-			}];
-			break;
-		}
-	}
-	
-	// 检查是否有720P清晰度
-	for (NSString *url in urls) {
-		if ([url containsString:@"720"] || [url containsString:@"HD"]) {
-			[qualities addObject:@{
-				@"title": @"720P",
-				@"url": url,
-				@"type": @"720p"
-			}];
-			break;
-		}
-	}
-	
-	// 检查是否有540P清晰度
-	for (NSString *url in urls) {
-		if ([url containsString:@"540"] || [url containsString:@"SD"]) {
-			[qualities addObject:@{
-				@"title": @"540P",
-				@"url": url,
-				@"type": @"540p"
-			}];
-			break;
-		}
-	}
-	
-	// 如果没有找到任何清晰度选项，至少添加一个默认的
-	if (qualities.count == 0 && urls.count > 0) {
-		[qualities addObject:@{
-			@"title": @"默认",
-			@"url": urls.firstObject,
-			@"type": @"default"
-		}];
-	}
-	
-	self.availableQualities = qualities;
-	self.currentQualityIndex = 0; // 默认选择第一个（最高清晰度）
+static NSInteger DYPlusVideoBSBitrate(id model) {
+    SEL selectors[] = { @selector(bitrate), @selector(videoBitrate), @selector(realBitrate) };
+    for (size_t i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
+        if ([model respondsToSelector:selectors[i]]) {
+            id val = ((id (*)(id, SEL))objc_msgSend)(model, selectors[i]);
+            if ([val respondsToSelector:@selector(integerValue)]) {
+                NSInteger b = [val integerValue];
+                if (b > 0) return b;
+            }
+        }
+    }
+    return 0;
 }
 
-%new
-- (void)addQualityButton {
-	// 方法实现保持不变
-	UIViewController *parentVC = nil;
-	
-	// 获取父视图控制器
-	id currentResponder = self;
-	while ((currentResponder = [currentResponder nextResponder])) {
-		if ([currentResponder isKindOfClass:[UIViewController class]]) {
-			parentVC = (UIViewController *)currentResponder;
-			break;
-		}
-	}
-	
-	if (!parentVC || !parentVC.view) return;
-	
-	// 移除已有按钮
-	if (self.qualityButton) {
-		[self.qualityButton removeFromSuperview];
-		self.qualityButton = nil;
-	}
-	
-	// 创建清晰度切换按钮
-	UIButton *qualityButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	qualityButton.frame = CGRectMake(parentVC.view.frame.size.width - 90, 210, 70, 30);
-	qualityButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
-	qualityButton.layer.cornerRadius = 15;
-	
-	// 获取当前清晰度文本
-	NSString *qualityText = @"清晰度";
-	if (self.availableQualities.count > 0 && self.currentQualityIndex < self.availableQualities.count) {
-		qualityText = self.availableQualities[self.currentQualityIndex][@"title"];
-	}
-	
-	[qualityButton setTitle:qualityText forState:UIControlStateNormal];
-	[qualityButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-	qualityButton.titleLabel.font = [UIFont systemFontOfSize:13];
-	[qualityButton addTarget:self action:@selector(showQualityOptions) forControlEvents:UIControlEventTouchUpInside];
-	qualityButton.tag = 9877;
-	
-	[parentVC.view addSubview:qualityButton];
-	self.qualityButton = qualityButton;
+static NSInteger DYPlusVideoBSQualityType(id model) {
+    if ([model respondsToSelector:@selector(qualityType)]) {
+        id val = ((id (*)(id, SEL))objc_msgSend)(model, @selector(qualityType));
+        if ([val respondsToSelector:@selector(integerValue)]) {
+            return [val integerValue];
+        }
+    }
+    return 0;
 }
 
-%new
-- (void)applyDefaultQuality:(AVPlayerItem *)item {
-	// 方法实现保持不变
-	// 检查是否启用了自动清晰度选择
-	BOOL enableHighestQuality = [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnableVideoHighestQuality"];
-	
-	if (self.availableQualities.count == 0) return;
-	
-	// 获取默认清晰度设置
-	BOOL defaultBest = [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYDefaultQualityBest"];
-	BOOL defaultOriginal = [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYDefaultQualityOriginal"];
-	BOOL default1080p = [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYDefaultQuality1080p"];
-	BOOL default720p = [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYDefaultQuality720p"];
-	
-	// 如果启用了"最高清晰度"选项或"默认最佳"选项
-	if (enableHighestQuality || defaultBest) {
-		[self switchToQuality:0]; // 选择第一个（最高）清晰度
-		return;
-	}
-	
-	// 如果指定了原画
-	if (defaultOriginal) {
-		for (int i = 0; i < self.availableQualities.count; i++) {
-			NSDictionary *quality = self.availableQualities[i];
-			NSString *type = quality[@"type"];
-			if ([type isEqualToString:@"original"]) {
-				[self switchToQuality:i];
-				return;
-			}
-		}
-	}
-	
-	// 如果指定了1080p
-	if (default1080p) {
-		for (int i = 0; i < self.availableQualities.count; i++) {
-			NSDictionary *quality = self.availableQualities[i];
-			NSString *type = quality[@"type"];
-			if ([type isEqualToString:@"1080p"]) {
-				[self switchToQuality:i];
-				return;
-			}
-		}
-	}
-	
-	// 如果指定了720p
-	if (default720p) {
-		for (int i = 0; i < self.availableQualities.count; i++) {
-			NSDictionary *quality = self.availableQualities[i];
-			NSString *type = quality[@"type"];
-			if ([type isEqualToString:@"720p"]) {
-				[self switchToQuality:i];
-				return;
-			}
-		}
-	}
-	
-	// 如果没有匹配的默认选项或没有找到指定的清晰度，使用最高可用清晰度
-	[self switchToQuality:0];
+static NSString *DYPlusVideoBSGearText(id model) {
+    NSString *gearName = @"";
+    if ([model respondsToSelector:@selector(gearName)]) {
+        id v = ((id (*)(id, SEL))objc_msgSend)(model, @selector(gearName));
+        if ([v isKindOfClass:[NSString class]]) gearName = v;
+    }
+    NSString *vGearTag = @"";
+    if ([model respondsToSelector:@selector(vGearTag)]) {
+        id v = ((id (*)(id, SEL))objc_msgSend)(model, @selector(vGearTag));
+        if ([v isKindOfClass:[NSString class]]) vGearTag = v;
+    }
+    return [[NSString stringWithFormat:@"%@ %@", gearName, vGearTag] lowercaseString];
 }
 
-%new
-- (void)showQualityOptions {
-	// 方法实现保持不变
-	if (!self.availableQualities || self.availableQualities.count == 0) return;
-	
-	UIViewController *parentVC = nil;
-	
-	// 获取父视图控制器
-	id currentResponder = self;
-	while ((currentResponder = [currentResponder nextResponder])) {
-		if ([currentResponder isKindOfClass:[UIViewController class]]) {
-			parentVC = (UIViewController *)currentResponder;
-			break;
-		}
-	}
-	
-	if (!parentVC) return;
-	
-	// 创建警告控制器作为清晰度选择菜单
-	UIAlertController *alertController = [UIAlertController 
-										 alertControllerWithTitle:@"选择清晰度"
-										 message:nil
-										 preferredStyle:UIAlertControllerStyleActionSheet];
-	
-	// 添加每个清晰度选项
-	for (int i = 0; i < self.availableQualities.count; i++) {
-		NSDictionary *quality = self.availableQualities[i];
-		NSString *title = quality[@"title"];
-		
-		if (i == self.currentQualityIndex) {
-			title = [NSString stringWithFormat:@"✓ %@", title];
-		}
-		
-		UIAlertAction *action = [UIAlertAction 
-							   actionWithTitle:title
-							   style:UIAlertActionStyleDefault
-							   handler:^(UIAlertAction * _Nonnull action) {
-			[self switchToQuality:i];
-		}];
-		
-		[alertController addAction:action];
-	}
-	
-	// 添加取消按钮
-	UIAlertAction *cancelAction = [UIAlertAction 
-								  actionWithTitle:@"取消"
-								  style:UIAlertActionStyleCancel
-								  handler:nil];
-	[alertController addAction:cancelAction];
-	
-	// 在iPad上设置弹出源
-	if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
-		alertController.popoverPresentationController.sourceView = self.qualityButton;
-		alertController.popoverPresentationController.sourceRect = self.qualityButton.bounds;
-	}
-	
-	// 显示菜单
-	[parentVC presentViewController:alertController animated:YES completion:nil];
+static BOOL DYPlusVideoBSMatchesMode(id model, DYPlusVideoQualityMode mode) {
+    NSString *gearText = DYPlusVideoBSGearText(model);
+    NSInteger qType = DYPlusVideoBSQualityType(model);
+    if (mode == DYPlusVideoQualityModeOriginal) {
+        if ([gearText containsString:@"original"] ||
+            [gearText containsString:@"source"] ||
+            [gearText containsString:@"raw"] ||
+            [gearText containsString:@"4k"] ||
+            [gearText containsString:@"2160"] ||
+            [gearText containsString:@"2k"] ||
+            [gearText containsString:@"1440"] ||
+            (qType > 0 && qType < 10)) {
+            return YES;
+        }
+    } else if (mode == DYPlusVideoQualityMode1080p) {
+        if ([gearText containsString:@"1080"] ||
+            [gearText containsString:@"fhd"] ||
+            (qType >= 10 && qType < 20)) {
+            return YES;
+        }
+    } else if (mode == DYPlusVideoQualityMode720p) {
+        if ([gearText containsString:@"720"] ||
+            ([gearText containsString:@"hd"] && ![gearText containsString:@"fhd"] && ![gearText containsString:@"uhd"]) ||
+            (qType >= 20 && qType < 30)) {
+            return YES;
+        }
+    }
+
+    if ([model respondsToSelector:@selector(playAddr)]) {
+        id playAddr = ((id (*)(id, SEL))objc_msgSend)(model, @selector(playAddr));
+        if ([playAddr respondsToSelector:@selector(originURLList)]) {
+            id urls = ((id (*)(id, SEL))objc_msgSend)(playAddr, @selector(originURLList));
+            if ([urls isKindOfClass:[NSArray class]]) {
+                for (id item in (NSArray *)urls) {
+                    if (![item isKindOfClass:[NSString class]]) continue;
+                    NSString *lower = [(NSString *)item lowercaseString];
+                    if (mode == DYPlusVideoQualityModeOriginal &&
+                        ([lower containsString:@"original"] || [lower containsString:@"source"])) {
+                        return YES;
+                    } else if (mode == DYPlusVideoQualityMode1080p && [lower containsString:@"1080"]) {
+                        return YES;
+                    } else if (mode == DYPlusVideoQualityMode720p && [lower containsString:@"720"]) {
+                        return YES;
+                    }
+                }
+            }
+        }
+    }
+    return NO;
 }
 
-%new
-- (void)switchToQuality:(NSInteger)index {
-	// 方法实现保持不变
-	if (index < 0 || index >= self.availableQualities.count) return;
-	
-	// 获取播放器对象
-	id playerObject = [self valueForKey:@"player"];
-	if (!playerObject || ![playerObject isKindOfClass:[AVPlayer class]]) return;
-	
-	AVPlayer *player = (AVPlayer *)playerObject;
-	AVPlayerItem *currentItem = player.currentItem;
-	if (!currentItem) return;
-	
-	// 保存当前播放位置
-	CMTime currentTime = currentItem.currentTime;
-	BOOL wasPlaying = player.rate > 0;
-	
-	// 获取选择的清晰度URL
-	NSString *urlString = self.availableQualities[index][@"url"];
-	NSURL *url = [NSURL URLWithString:urlString];
-	if (!url) return;
-	
-	// 创建新的AVPlayerItem并替换
-	AVPlayerItem *newItem = [AVPlayerItem playerItemWithURL:url];
-	if (!newItem) return;
-	
-	// 替换播放项
-	[player replaceCurrentItemWithPlayerItem:newItem];
-	
-	// 恢复播放位置
-	[newItem seekToTime:currentTime toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
-	
-	// 如果之前在播放，继续播放
-	if (wasPlaying) {
-		[player play];
-	}
-	
-	// 更新当前选中的清晰度索引
-	self.currentQualityIndex = index;
-	
-	// 更新按钮标题
-	if (self.qualityButton) {
-		NSString *qualityText = self.availableQualities[index][@"title"];
-		[self.qualityButton setTitle:qualityText forState:UIControlStateNormal];
-	}
-	
-	// 显示提示
-	NSString *qualityName = self.availableQualities[index][@"title"];
-	[DYPlusManager showToast:[NSString stringWithFormat:@"已切换到%@清晰度", qualityName]];
+static id DYPlusSelectPreferredBSModel(NSArray *models, DYPlusVideoQualityMode mode) {
+    if (![models isKindOfClass:[NSArray class]] || models.count == 0 || mode == DYPlusVideoQualityModeNone) {
+        return nil;
+    }
+    Class bsClass = NSClassFromString(@"AWEVideoBSModel");
+    if (!bsClass) return nil;
+
+    id overallHighest = nil;
+    NSInteger overallHighestBitrate = -1;
+    id matchedHighest = nil;
+    NSInteger matchedHighestBitrate = -1;
+    id fallback1080OrLower = nil;
+    NSInteger fallback1080Bitrate = -1;
+    id fallback720OrLower = nil;
+    NSInteger fallback720Bitrate = -1;
+    id overallLowest = nil;
+    NSInteger overallLowestBitrate = NSIntegerMax;
+
+    for (id model in models) {
+        if (![model isKindOfClass:bsClass]) continue;
+        NSInteger bitrate = DYPlusVideoBSBitrate(model);
+        NSInteger qType = DYPlusVideoBSQualityType(model);
+
+        if (!overallHighest || bitrate > overallHighestBitrate) {
+            overallHighest = model;
+            overallHighestBitrate = bitrate;
+        }
+        if (!overallLowest || bitrate < overallLowestBitrate) {
+            overallLowest = model;
+            overallLowestBitrate = bitrate;
+        }
+        if (mode != DYPlusVideoQualityModeHighest && DYPlusVideoBSMatchesMode(model, mode)) {
+            if (!matchedHighest || bitrate > matchedHighestBitrate) {
+                matchedHighest = model;
+                matchedHighestBitrate = bitrate;
+            }
+        }
+        if (qType >= 10 && (!fallback1080OrLower || bitrate > fallback1080Bitrate)) {
+            fallback1080OrLower = model;
+            fallback1080Bitrate = bitrate;
+        }
+        if (qType >= 20 && (!fallback720OrLower || bitrate > fallback720Bitrate)) {
+            fallback720OrLower = model;
+            fallback720Bitrate = bitrate;
+        }
+    }
+
+    switch (mode) {
+        case DYPlusVideoQualityModeHighest:
+            return overallHighest;
+        case DYPlusVideoQualityModeOriginal:
+            return matchedHighest ?: overallHighest;
+        case DYPlusVideoQualityMode1080p:
+            return matchedHighest ?: (fallback1080OrLower ?: overallHighest);
+        case DYPlusVideoQualityMode720p:
+            return matchedHighest ?: (fallback720OrLower ?: overallLowest);
+        case DYPlusVideoQualityModeNone:
+        default:
+            return nil;
+    }
 }
 
-%new
-- (void)setupNoiseFilter {
-	AVPlayer *player = [self valueForKey:@"player"];
-	if (!player) return;
-	
-	// 如果已启用过滤器，直接返回
-	if (self.noiseFilterEnabled) return;
-	
-	// 获取音频节点配置
-	AVAudioSession *session = [AVAudioSession sharedInstance];
-	NSError *error = nil;
-	
-	// 设置音频会话类型
-	[session setCategory:AVAudioSessionCategoryPlayback error:&error];
-	if (error) {
-		NSLog(@"设置音频会话类型失败: %@", error);
-		return;
-	}
-	
-	// 初始化音频节点
-	if (!self.audioEQ) {
-		// 创建EQ单元处理器
-		AVAudioUnitEQ *eq = [[AVAudioUnitEQ alloc] initWithNumberOfBands:10];
-		
-		// 设置EQ音频处理参数
-		AVAudioUnitEQFilterParameters *lowPassFilter = [eq.bands objectAtIndex:0];
-		lowPassFilter.filterType = AVAudioUnitEQFilterTypeLowPass;
-		lowPassFilter.frequency = 5000.0; // 设置低通滤波器频率，过滤高频噪音
-		lowPassFilter.bypass = NO;
-		lowPassFilter.gain = 0.0;
-		
-		AVAudioUnitEQFilterParameters *highPassFilter = [eq.bands objectAtIndex:1];
-		highPassFilter.filterType = AVAudioUnitEQFilterTypeHighPass;
-		highPassFilter.frequency = 85.0; // 设置高通滤波器频率，去除低频噪音
-		highPassFilter.bypass = NO;
-		highPassFilter.gain = 0.0;
-		
-		// 增强人声频段
-		for (int i = 2; i < 7; i++) {
-			AVAudioUnitEQFilterParameters *band = [eq.bands objectAtIndex:i];
-			band.filterType = AVAudioUnitEQFilterTypeParametric;
-			band.frequency = 500.0 + (i - 2) * 500.0; // 人声主要集中在500Hz-3000Hz
-			band.bandwidth = 100.0;
-			band.gain = 3.0; // 增强人声
-			band.bypass = NO;
-		}
-		
-		self.audioEQ = eq;
-	}
-	
-	if (!self.reverb) {
-		// 创建混响单元处理器
-		AVAudioUnitReverb *reverb = [[AVAudioUnitReverb alloc] init];
-		reverb.wetDryMix = 10.0; // 混响量很小，只是为了增加一点空间感
-		self.reverb = reverb;
-	}
-	
-	// 添加控制按钮
-	[self addNoiseFilterButton];
-	
-	self.noiseFilterEnabled = YES;
-}
-
-%new
-- (void)addNoiseFilterButton {
-	UIViewController *parentVC = nil;
-	
-	// 使用id类型避免类型转换问题
-	id currentResponder = self;
-	while ((currentResponder = [currentResponder nextResponder])) {
-		if ([currentResponder isKindOfClass:[UIViewController class]]) {
-			parentVC = (UIViewController *)currentResponder;
-			break;
-		}
-	}
-	
-	if (!parentVC || !parentVC.view) return;
-	
-	// 检查按钮是否已存在
-	if ([parentVC.view viewWithTag:9876]) return;
-	
-	UIButton *filterButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	filterButton.frame = CGRectMake(parentVC.view.frame.size.width - 90, 160, 70, 30);
-	filterButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
-	filterButton.layer.cornerRadius = 15;
-	[filterButton setTitle:@"降噪" forState:UIControlStateNormal];
-	[filterButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-	filterButton.titleLabel.font = [UIFont systemFontOfSize:13];
-	[filterButton addTarget:self action:@selector(toggleNoiseFilter) forControlEvents:UIControlEventTouchUpInside];
-	filterButton.tag = 9876;
-	
-	[parentVC.view addSubview:filterButton];
-}
-
-%new
-- (void)toggleNoiseFilter {
-	AVPlayer *player = [self valueForKey:@"player"];
-	if (!player) return;
-	
-	// 切换噪声过滤状态
-	BOOL isActive = ![[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYNoiseFilterActive"];
-	[[NSUserDefaults standardUserDefaults] setBool:isActive forKey:@"DYYYNoiseFilterActive"];
-	
-	// 保存当前播放位置
-	CMTime currentTime = player.currentTime;
-	
-	// 应用或移除音频处理
-	if (isActive) {
-		// 应用音频增强
-		AVMutableAudioMix *audioMix = [AVMutableAudioMix audioMix];
-		AVMutableAudioMixInputParameters *inputParams = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:player.currentItem.asset.tracks.firstObject];
-		// 改为简单设置音量保持原始值
-		inputParams.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmSpectral;
-		
-		audioMix.inputParameters = @[inputParams];
-		player.currentItem.audioMix = audioMix;
-		
-		[DYPlusManager showToast:@"已启用噪音过滤"];
-	} else {
-		// 移除音频处理
-		player.currentItem.audioMix = nil;
-		[DYPlusManager showToast:@"已关闭噪音过滤"];
-	}
-	
-	// 恢复播放位置
-	[player seekToTime:currentTime toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
-}
-
-- (void)play {
-	%orig;
-	
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnableNoiseFilter"]) {
-		[self setupNoiseFilter];
-	}
-}
-
-%end
-
-
-
-// 默认视频流最高画质
+// 默认视频清晰度选择
 %hook AWEVideoModel
 
 - (AWEURLModel *)playURL {
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnableVideoHighestQuality"]) {
+    DYPlusVideoQualityMode mode = DYPlusPreferredVideoQualityMode();
+    if (mode == DYPlusVideoQualityModeNone) {
         return %orig;
     }
 
-    // 获取比特率模型数组
     NSArray *bitrateModels = [self bitrateModels];
-    if (!bitrateModels || bitrateModels.count == 0) {
-        return %orig;
-    }
-
-    // 查找比特率最高的模型
-    id highestBitrateModel = nil;
-    NSInteger highestBitrate = 0;
-
-    for (id model in bitrateModels) {
-        NSInteger bitrate = 0;
-        BOOL validModel = NO;
-
-        if ([model isKindOfClass:NSClassFromString(@"AWEVideoBSModel")]) {
-            // 使用 valueForKey 替代直接调用方法
-            id bitrateValue = [model valueForKey:@"bitrate"];
-            if (bitrateValue && [bitrateValue respondsToSelector:@selector(integerValue)]) {
-                bitrate = [bitrateValue integerValue];
-                validModel = YES;
-            }
-        }
-
-        if (validModel && bitrate > highestBitrate) {
-            highestBitrate = bitrate;
-            highestBitrateModel = model;
-        }
-    }
-
-    // 如果找到了最高比特率模型，获取其播放地址
-    if (highestBitrateModel) {
-        id playAddr = [highestBitrateModel valueForKey:@"playAddr"];
+    id preferred = DYPlusSelectPreferredBSModel(bitrateModels, mode);
+    if (preferred && [preferred respondsToSelector:@selector(playAddr)]) {
+        id playAddr = ((id (*)(id, SEL))objc_msgSend)(preferred, @selector(playAddr));
         if (playAddr && [playAddr isKindOfClass:%c(AWEURLModel)]) {
             return playAddr;
         }
@@ -696,45 +388,19 @@
 }
 
 - (NSArray *)bitrateModels {
-
     NSArray *originalModels = %orig;
-
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYEnableVideoHighestQuality"]) {
+    if (![originalModels isKindOfClass:[NSArray class]] || originalModels.count <= 1) {
         return originalModels;
     }
 
-    if (originalModels.count == 0) {
+    DYPlusVideoQualityMode mode = DYPlusPreferredVideoQualityMode();
+    if (mode == DYPlusVideoQualityModeNone) {
         return originalModels;
     }
 
-    // 查找比特率最高的模型
-    id highestBitrateModel = nil;
-    NSInteger highestBitrate = 0;
-
-    for (id model in originalModels) {
-
-        NSInteger bitrate = 0;
-        BOOL validModel = NO;
-
-        if ([model isKindOfClass:NSClassFromString(@"AWEVideoBSModel")]) {
-            // 使用 valueForKey 替代直接调用方法
-            id bitrateValue = [model valueForKey:@"bitrate"];
-            if (bitrateValue && [bitrateValue respondsToSelector:@selector(integerValue)]) {
-                bitrate = [bitrateValue integerValue];
-                validModel = YES;
-            }
-        }
-
-        if (validModel) {
-            if (bitrate > highestBitrate) {
-                highestBitrate = bitrate;
-                highestBitrateModel = model;
-            }
-        }
-    }
-
-    if (highestBitrateModel) {
-        return @[ highestBitrateModel ];
+    id preferred = DYPlusSelectPreferredBSModel(originalModels, mode);
+    if (preferred) {
+        return @[ preferred ];
     }
 
     return originalModels;
@@ -744,21 +410,16 @@
 
 
 %ctor {
-	// 设置默认清晰度选项的初始值
+	// 仅在首次无清晰度配置时初始化默认清晰度选项
 	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-	if (![defaults objectForKey:@"DYYYDefaultQualityBest"]) {
+	if (![defaults objectForKey:@"DYYYDefaultQualityBest"] &&
+	    ![defaults objectForKey:@"DYYYDefaultQualityOriginal"] &&
+	    ![defaults objectForKey:@"DYYYDefaultQuality1080p"] &&
+	    ![defaults objectForKey:@"DYYYDefaultQuality720p"]) {
 		[defaults setBool:YES forKey:@"DYYYDefaultQualityBest"];
-	}
-	if (![defaults objectForKey:@"DYYYDefaultQualityOriginal"]) {
 		[defaults setBool:NO forKey:@"DYYYDefaultQualityOriginal"];
-	}
-	if (![defaults objectForKey:@"DYYYDefaultQuality1080p"]) {
 		[defaults setBool:NO forKey:@"DYYYDefaultQuality1080p"];
-	}
-	if (![defaults objectForKey:@"DYYYDefaultQuality720p"]) {
 		[defaults setBool:NO forKey:@"DYYYDefaultQuality720p"];
 	}
-	[defaults synchronize];
-	
 	%init;
 }

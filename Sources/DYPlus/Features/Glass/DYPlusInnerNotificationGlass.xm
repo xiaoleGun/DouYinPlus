@@ -17,9 +17,14 @@ static NSString *const kDYPlusNotiHintPrefix = @"私信了你";
 static char kSlotColorKey;
 static char kSlotGlassKey;
 static char kSlotMarkedKey;
+static char kSlotSelfKey;
+static char kSurfaceListKey;
+static char kSurfaceColorKey;
+static char kSurfaceHiddenKey;
 static char kGlassMaterializingKey;
 static char kCornerRadiusKey;
 static char kCornerConfigKey;
+static char kAppliedCornerKey;
 static char kActionConfigKey;
 static char kActionColorKey;
 static char kActionTitleKey;
@@ -51,7 +56,7 @@ static BOOL DYPlusNotiEnabled(void) {
 }
 
 static BOOL DYPlusNotiUsesClear(void) {
-    return DYPlusGlassOSAvailable() && DYPlusPrefBool(DYPlusKeyInnerNotiGlassClear);
+    return NO; // 透明度/色调交给系统，不读取旧 Clear 覆盖键。
 }
 
 // 未写过键时保持胶囊（100），与 beta7 观感一致。
@@ -156,7 +161,7 @@ static void DYPlusNotiRememberCorners(UIView *view) {
     }
 }
 
-static UICornerConfiguration *DYPlusNotiCardCornerConfig(UIView *view) API_AVAILABLE(ios(26.0)) {
+static CGFloat DYPlusNotiCardCornerRadius(UIView *view) {
     DYPlusNotiRememberCorners(view);
     CGFloat native = kDYPlusNotiNativeCorner;
     NSNumber *remembered = objc_getAssociatedObject(view, &kCornerRadiusKey);
@@ -164,19 +169,25 @@ static UICornerConfiguration *DYPlusNotiCardCornerConfig(UIView *view) API_AVAIL
     CGFloat capsule = MIN(CGRectGetWidth(view.bounds), CGRectGetHeight(view.bounds)) * 0.5;
     if (capsule < native) capsule = native;
     CGFloat radius = native + (capsule - native) * DYPlusNotiCornerProgress();
-    view.layer.cornerRadius = radius;
-    return [UICornerConfiguration configurationWithUniformRadius:[UICornerRadius fixedRadius:radius]];
+    return radius;
+}
+
+static void DYPlusNotiWriteCardRadius(UIView *view, CGFloat radius) API_AVAILABLE(ios(26.0)) {
+    if (!view) return;
+    NSNumber *applied = objc_getAssociatedObject(view, &kAppliedCornerKey);
+    if (applied && fabs(applied.doubleValue - radius) <= 0.5
+        && fabs(view.layer.cornerRadius - radius) <= 0.5) return;
+    UICornerConfiguration *config = [UICornerConfiguration configurationWithUniformRadius:[UICornerRadius fixedRadius:radius]];
+    if ([view respondsToSelector:@selector(setCornerConfiguration:)]) view.cornerConfiguration = config;
+    if (fabs(view.layer.cornerRadius - radius) > 0.5) view.layer.cornerRadius = radius;
+    objc_setAssociatedObject(view, &kAppliedCornerKey, @(radius), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void DYPlusNotiApplyCardShape(UIView *view, UIVisualEffectView *glass) API_AVAILABLE(ios(26.0)) {
     if (!view) return;
-    UICornerConfiguration *config = DYPlusNotiCardCornerConfig(view);
-    if ([view respondsToSelector:@selector(setCornerConfiguration:)]) {
-        view.cornerConfiguration = config;
-    }
-    if (glass && [glass respondsToSelector:@selector(setCornerConfiguration:)]) {
-        glass.cornerConfiguration = config;
-    }
+    CGFloat radius = DYPlusNotiCardCornerRadius(view);
+    DYPlusNotiWriteCardRadius(view, radius);
+    DYPlusNotiWriteCardRadius(glass, radius);
 }
 
 static void DYPlusNotiApplyCapsule(UIView *view) API_AVAILABLE(ios(26.0)) {
@@ -198,13 +209,14 @@ static void DYPlusNotiRestoreCorners(UIView *view) {
     view.layer.cornerRadius = radius.doubleValue;
     objc_setAssociatedObject(view, &kCornerRadiusKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(view, &kCornerConfigKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view, &kAppliedCornerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark - 查找
 
 static AWEInnerNotificationContainerView *DYPlusNotiContainerOf(UIView *view) {
     while (view) {
-        if ([view isKindOfClass:%c(AWEInnerNotificationContainerView)]) {
+        if ([view isKindOfClass:NSClassFromString(@"AWEInnerNotificationContainerView")]) {
             return (AWEInnerNotificationContainerView *)view;
         }
         view = view.superview;
@@ -213,17 +225,16 @@ static AWEInnerNotificationContainerView *DYPlusNotiContainerOf(UIView *view) {
 }
 
 static UIView *DYPlusNotiSlot(AWEInnerNotificationContainerView *container) {
-    UIView *marked = objc_getAssociatedObject(container, &kSlotMarkedKey);
-    if (marked.superview == container) return marked;
-
+    if ([objc_getAssociatedObject(container, &kSlotSelfKey) boolValue]
+        || DYPlusNotiColorOpaque(container.backgroundColor)) return container;
     if ([container respondsToSelector:@selector(containerView)]) {
         UIView *candidate = container.containerView;
-        if (candidate.superview == container
-            && (DYPlusNotiColorOpaque(candidate.backgroundColor)
-                || objc_getAssociatedObject(candidate, &kSlotColorKey))) {
+        if ([candidate isKindOfClass:UIView.class] && candidate.superview == container) {
             return candidate;
         }
     }
+    UIView *marked = objc_getAssociatedObject(container, &kSlotMarkedKey);
+    if (marked == container || marked.superview == container) return marked;
     for (UIView *child in container.subviews) {
         if (child.hidden) continue;
         if (DYPlusNotiColorOpaque(child.backgroundColor)
@@ -231,12 +242,12 @@ static UIView *DYPlusNotiSlot(AWEInnerNotificationContainerView *container) {
             return child;
         }
     }
-    return nil;
+    return DYPlusNotiColorOpaque(container.backgroundColor) ? container : nil;
 }
 
 static AWEInnerPushCommonView *DYPlusNotiCommonIn(UIView *view, NSUInteger depth) {
     if (!view || depth > 6) return nil;
-    if ([view isKindOfClass:%c(AWEInnerPushCommonView)]) return (AWEInnerPushCommonView *)view;
+    if ([view isKindOfClass:NSClassFromString(@"AWEInnerPushCommonView")]) return (AWEInnerPushCommonView *)view;
     for (UIView *child in view.subviews) {
         AWEInnerPushCommonView *found = DYPlusNotiCommonIn(child, depth + 1);
         if (found) return found;
@@ -247,57 +258,122 @@ static AWEInnerPushCommonView *DYPlusNotiCommonIn(UIView *view, NSUInteger depth
 #pragma mark - 卡片
 
 static BOOL DYPlusNotiClearSlot(UIView *slot) {
+    if (!slot) return NO;
     UIColor *current = slot.backgroundColor;
-    if (DYPlusNotiColorOpaque(current)) {
-        if (!objc_getAssociatedObject(slot, &kSlotColorKey)) {
-            objc_setAssociatedObject(slot, &kSlotColorKey, current, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        slot.backgroundColor = UIColor.clearColor;
-        gEverAttached = YES;
-        return YES;
+    // 具名容器可能首帧透明、下一帧才写白底，不能以“不透明”作为接管条件。
+    if (!objc_getAssociatedObject(slot, &kSlotColorKey)) {
+        objc_setAssociatedObject(slot, &kSlotColorKey, current ?: UIColor.clearColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    return objc_getAssociatedObject(slot, &kSlotColorKey) != nil;
+    if (current && CGColorGetAlpha(current.CGColor) > 0) slot.backgroundColor = UIColor.clearColor;
+    gEverAttached = YES;
+    return YES;
+}
+
+static UIColor *DYPlusNotiBackgroundForWrite(UIView *view, UIColor *color) {
+    if (!gEverAttached || !NSThread.isMainThread || !DYPlusNotiEnabled()) return color;
+    const void *key = objc_getAssociatedObject(view, &kSurfaceColorKey) ? &kSurfaceColorKey
+        : objc_getAssociatedObject(view, &kSlotColorKey) ? &kSlotColorKey
+        : objc_getAssociatedObject(view, &kBadgeColorKey) ? &kBadgeColorKey
+        : objc_getAssociatedObject(view, &kActionClearKey) ? &kActionColorKey : NULL;
+    if (!key) return color;
+    if (color && CGColorGetAlpha(color.CGColor) > 0.01) {
+        objc_setAssociatedObject(view, key, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return UIColor.clearColor;
+}
+
+static BOOL DYPlusNotiHiddenForWrite(UIView *view, BOOL hidden) {
+    if (!gEverAttached || !NSThread.isMainThread) return hidden;
+    return !hidden && DYPlusNotiEnabled() && objc_getAssociatedObject(view, &kSurfaceHiddenKey) ? YES : hidden;
+}
+
+// 仅接管覆盖整张卡片的背景表面，不清头像、标签或按钮的背景。
+static void DYPlusNotiClearSurfaces(UIView *view, UIView *slot, NSUInteger depth, NSHashTable *surfaces) {
+    if (!view || depth > 4 || view == objc_getAssociatedObject(slot, &kSlotGlassKey)) return;
+    CGRect rect = [view convertRect:view.bounds toView:slot];
+    BOOL fills = CGRectGetWidth(slot.bounds) > 0 && CGRectGetHeight(slot.bounds) > 0
+        && fabs(CGRectGetMinX(rect) - CGRectGetMinX(slot.bounds)) <= MAX(1.0, CGRectGetWidth(slot.bounds) * 0.1)
+        && fabs(CGRectGetMinY(rect) - CGRectGetMinY(slot.bounds)) <= MAX(1.0, CGRectGetHeight(slot.bounds) * 0.1)
+        && CGRectGetWidth(rect) >= CGRectGetWidth(slot.bounds) * 0.85
+        && CGRectGetHeight(rect) >= CGRectGetHeight(slot.bounds) * 0.85;
+    if (fills && view != slot && [view isKindOfClass:UIVisualEffectView.class]) {
+        if (!objc_getAssociatedObject(view, &kSurfaceHiddenKey))
+            objc_setAssociatedObject(view, &kSurfaceHiddenKey, @(view.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [surfaces addObject:view];
+        if (!view.hidden) view.hidden = YES;
+        return;
+    }
+    if (fills && view != slot && ![view isKindOfClass:UIControl.class]
+        && ![view isKindOfClass:UILabel.class] && ![view isKindOfClass:UIImageView.class]
+        && DYPlusNotiColorOpaque(view.backgroundColor)) {
+        if (!objc_getAssociatedObject(view, &kSurfaceColorKey))
+            objc_setAssociatedObject(view, &kSurfaceColorKey, view.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [surfaces addObject:view];
+        view.backgroundColor = UIColor.clearColor;
+    }
+    for (UIView *child in view.subviews) DYPlusNotiClearSurfaces(child, slot, depth + 1, surfaces);
+}
+
+static void DYPlusNotiDetachSlot(UIView *slot) {
+    NSHashTable *surfaces = objc_getAssociatedObject(slot, &kSurfaceListKey);
+    for (UIView *surface in surfaces.allObjects) {
+        UIColor *color = objc_getAssociatedObject(surface, &kSurfaceColorKey);
+        NSNumber *hidden = objc_getAssociatedObject(surface, &kSurfaceHiddenKey);
+        objc_setAssociatedObject(surface, &kSurfaceColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(surface, &kSurfaceHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (color) surface.backgroundColor = color;
+        if (hidden) surface.hidden = hidden.boolValue;
+    }
+    UIVisualEffectView *glass = objc_getAssociatedObject(slot, &kSlotGlassKey);
+    [gGlassCarriers removeObject:glass];
+    [glass removeFromSuperview];
+    UIColor *original = objc_getAssociatedObject(slot, &kSlotColorKey);
+    objc_setAssociatedObject(slot, &kSlotColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (original) slot.backgroundColor = original;
+    DYPlusNotiRestoreCorners(slot);
+    objc_setAssociatedObject(slot, &kSlotGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(slot, &kSurfaceListKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static UIVisualEffectView *DYPlusNotiAttachCard(AWEInnerNotificationContainerView *container,
                                             UIView *slot)
     API_AVAILABLE(ios(26.0)) {
+    UIView *previous = [objc_getAssociatedObject(container, &kSlotSelfKey) boolValue]
+        ? container : objc_getAssociatedObject(container, &kSlotMarkedKey);
+    if (previous && previous != slot) DYPlusNotiDetachSlot(previous);
     if (!DYPlusNotiClearSlot(slot)) return nil;
+    NSHashTable *surfaces = objc_getAssociatedObject(slot, &kSurfaceListKey);
+    if (!surfaces) {
+        surfaces = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(slot, &kSurfaceListKey, surfaces, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    DYPlusNotiClearSurfaces(container, slot, 0, surfaces);
 
     UIVisualEffectView *glass = objc_getAssociatedObject(slot, &kSlotGlassKey);
     if (!glass) {
-        UIView *first = slot.subviews.firstObject;
-        if ([first isKindOfClass:UIVisualEffectView.class]
-            && first != objc_getAssociatedObject(slot, &kSlotGlassKey)) {
-            return nil;
-        }
         glass = DYPlusGlassMakeShell();
         ((DYPlusGlassFlexView *)glass).flexSourceView = container;
         objc_setAssociatedObject(slot, &kSlotGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(container, &kSlotMarkedKey, slot, OBJC_ASSOCIATION_ASSIGN);
         [gGlassCarriers addObject:glass];
         gEverAttached = YES;
     }
+    objc_setAssociatedObject(container, &kSlotMarkedKey, slot == container ? nil : slot, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(container, &kSlotSelfKey, slot == container ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    DYPlusNotiApplyCardShape(container, glass);
+    DYPlusNotiApplyCardShape(container, nil);
     DYPlusNotiApplyCardShape(slot, glass);
     DYPlusNotiPlaceGlass(glass, slot);
     return glass;
 }
 
 static void DYPlusNotiDetachCard(AWEInnerNotificationContainerView *container) {
-    UIView *slot = DYPlusNotiSlot(container);
+    UIView *slot = [objc_getAssociatedObject(container, &kSlotSelfKey) boolValue]
+        ? container : objc_getAssociatedObject(container, &kSlotMarkedKey) ?: DYPlusNotiSlot(container);
     if (!slot) return;
-    UIView *glass = objc_getAssociatedObject(slot, &kSlotGlassKey);
-    [gGlassCarriers removeObject:glass];
-    [glass removeFromSuperview];
-    UIColor *original = objc_getAssociatedObject(slot, &kSlotColorKey);
-    if (original) slot.backgroundColor = original;
-    DYPlusNotiRestoreCorners(slot);
+    DYPlusNotiDetachSlot(slot);
     DYPlusNotiRestoreCorners(container);
-    objc_setAssociatedObject(slot, &kSlotColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(slot, &kSlotGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(container, &kSlotMarkedKey, nil, OBJC_ASSOCIATION_ASSIGN);
+    objc_setAssociatedObject(container, &kSlotMarkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(container, &kSlotSelfKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark - 回复键
@@ -339,11 +415,9 @@ static void DYPlusNotiRememberAction(UIButton *button) {
     }
 }
 
-static UIButtonConfiguration *DYPlusNotiMakeActionConfig(BOOL clear) API_AVAILABLE(ios(26.0)) {
+static UIButtonConfiguration *DYPlusNotiMakeActionConfig(__unused BOOL clear) API_AVAILABLE(ios(26.0)) {
     UIButtonConfiguration *config = nil;
-    if (clear && [UIButtonConfiguration respondsToSelector:@selector(clearGlassButtonConfiguration)]) {
-        config = [UIButtonConfiguration clearGlassButtonConfiguration];
-    } else if ([UIButtonConfiguration respondsToSelector:@selector(glassButtonConfiguration)]) {
+    if ([UIButtonConfiguration respondsToSelector:@selector(glassButtonConfiguration)]) {
         config = [UIButtonConfiguration glassButtonConfiguration];
     }
     if (!config) return nil;
@@ -364,15 +438,24 @@ static void DYPlusNotiWriteActionTitle(UIButton *button, UIButtonConfiguration *
 }
 
 static void DYPlusNotiRestoreAction(UIButton *button) {
-    if (!button || !objc_getAssociatedObject(button, &kActionForegroundKey)) return;
+    if (!button || (!objc_getAssociatedObject(button, &kActionForegroundKey) &&
+                    !objc_getAssociatedObject(button, &kActionClearKey) &&
+                    !objc_getAssociatedObject(button, &kActionColorKey) &&
+                    !objc_getAssociatedObject(button, &kActionConfigKey))) return;
     UIButtonConfiguration *original = objc_getAssociatedObject(button, &kActionConfigKey);
-    button.configuration = original;
     UIColor *color = objc_getAssociatedObject(button, &kActionColorKey);
+    NSAttributedString *attributed = objc_getAssociatedObject(button, &kActionAttrTitleKey);
+    NSString *title = objc_getAssociatedObject(button, &kActionTitleKey);
+    UIColor *foreground = objc_getAssociatedObject(button, &kActionForegroundKey);
+    objc_setAssociatedObject(button, &kActionConfigKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button, &kActionColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button, &kActionTitleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button, &kActionAttrTitleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button, &kActionForegroundKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button, &kActionClearKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    button.configuration = original;
     if (color) button.backgroundColor = color;
     if (!original) {
-        NSAttributedString *attributed = objc_getAssociatedObject(button, &kActionAttrTitleKey);
-        NSString *title = objc_getAssociatedObject(button, &kActionTitleKey);
-        UIColor *foreground = objc_getAssociatedObject(button, &kActionForegroundKey);
         if (attributed) {
             [button setAttributedTitle:attributed forState:UIControlStateNormal];
         } else if (title) {
@@ -380,12 +463,6 @@ static void DYPlusNotiRestoreAction(UIButton *button) {
         }
         if (foreground) [button setTitleColor:foreground forState:UIControlStateNormal];
     }
-    objc_setAssociatedObject(button, &kActionConfigKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &kActionColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &kActionTitleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &kActionAttrTitleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &kActionForegroundKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &kActionClearKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void DYPlusNotiApplyAction(UIButton *button) API_AVAILABLE(ios(26.0)) {
@@ -419,10 +496,10 @@ static void DYPlusNotiRestoreBadge(UIView *badge) {
     [gGlassCarriers removeObject:glass];
     [glass removeFromSuperview];
     UIColor *original = objc_getAssociatedObject(badge, &kBadgeColorKey);
-    if (original) badge.backgroundColor = original;
-    DYPlusNotiRestoreCorners(badge);
     objc_setAssociatedObject(badge, &kBadgeColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(badge, &kBadgeGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (original) badge.backgroundColor = original;
+    DYPlusNotiRestoreCorners(badge);
 }
 
 static void DYPlusNotiApplyBadge(UIView *badge) API_AVAILABLE(ios(26.0)) {
@@ -530,7 +607,7 @@ static void DYPlusNotiRestoreHint(AWEInnerPushCommonView *common) {
 
 static AWEInnerPushCommonView *DYPlusNotiCommonOf(UIView *view) {
     while (view) {
-        if ([view isKindOfClass:%c(AWEInnerPushCommonView)]) return (AWEInnerPushCommonView *)view;
+        if ([view isKindOfClass:NSClassFromString(@"AWEInnerPushCommonView")]) return (AWEInnerPushCommonView *)view;
         view = view.superview;
     }
     return nil;
@@ -590,6 +667,7 @@ static void DYPlusNotiRestoreAll(void) {
         DYPlusNotiRestoreCommon(common);
     }
     for (AWEInnerNotificationContainerView *container in gContainers.allObjects) {
+        DYPlusNotiRestoreInkText(DYPlusNotiSlot(container));
         DYPlusNotiDetachCard(container);
     }
     [gContainers removeAllObjects];
@@ -663,7 +741,7 @@ static void DYPlusNotiRefreshVisible(void) {
 
 // 文案会在横幅首次同步之后才落到 UILabel；在写入点立即重涂，避免首帧文字颜色滞后。
 static void DYPlusNotiReapplyInk(UILabel *label) {
-    if (gInkReapplying || !label || !DYPlusNotiEnabled()) return;
+    if (!NSThread.isMainThread || gInkReapplying || !label || !DYPlusNotiEnabled()) return;
     if (!DYPlusNotiContainerOf(label)) return;
     gInkReapplying = YES;
     DYPlusNotiApplyInkText(label, DYPlusNotiUsesClear(), DYPlusGlassStyleForView(label));
@@ -672,6 +750,7 @@ static void DYPlusNotiReapplyInk(UILabel *label) {
 
 #pragma mark - Hook
 
+#ifndef DYPLUS_NOTIFICATION_TEST
 %group DYPlusInnerNotificationGlassHooks
 
 %hook AWEInnerNotificationContainerView
@@ -694,6 +773,16 @@ static void DYPlusNotiReapplyInk(UILabel *label) {
 
 %end
 
+// 宿主会在布局后重写白底：仅保护已经接管的表面，不影响应用其他 UIView。
+%hook UIView
+- (void)setBackgroundColor:(UIColor *)color {
+    %orig(DYPlusNotiBackgroundForWrite(self, color));
+}
+- (void)setHidden:(BOOL)hidden {
+    %orig(DYPlusNotiHiddenForWrite(self, hidden));
+}
+%end
+
 %hook AWEInnerPushCommonView
 
 - (void)updateViewWithRequest:(id)request notificationContent:(id)content viewModel:(id)viewModel {
@@ -707,7 +796,11 @@ static void DYPlusNotiReapplyInk(UILabel *label) {
 
 - (void)layoutSubviews {
     %orig;
-    if (@available(iOS 26.0, *)) DYPlusNotiSyncCommon(self);
+    if (@available(iOS 26.0, *)) {
+        DYPlusNotiSyncCommon(self);
+        AWEInnerNotificationContainerView *container = DYPlusNotiContainerOf(self);
+        if (container) DYPlusNotiSyncContainer(container);
+    }
 }
 
 %end
@@ -773,3 +866,4 @@ static void DYPlusNotiReapplyInk(UILabel *label) {
         }];
     }
 }
+#endif

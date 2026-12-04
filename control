@@ -1,6 +1,6 @@
 Package: com.xiaolegun.douyinplus
 Name: DouYinPlus
-Version: 0.1
+Version: 0.1.0
 Architecture: iphoneos-arm64
 Description: 抖音体验增强，基于 DYYY 与 DYKiller
 Maintainer: xiaoleGun

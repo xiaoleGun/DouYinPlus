@@ -1,15 +1,14 @@
 //
 //  DYPlusCommentGlass.xm
 //  用 iOS 26 系统液态玻璃替换评论面板与输入框的不透明底色。
-//  默认使用自适应的 Regular，用户可切换为 Clear；两种材质都不接管文字渲染。
+//  透明度/色调使用系统 Regular 自适应材质；文字跟随抖音主题并增强浅色辅助文字。
 //
 //  实现约束：
 //
 //  · 槽位判据是「子树里唯一不透明的背景色」——面板在 CommentContainerInnerViewController.view，
 //    输入栏与输入框各一处。不写死 frame / 层级；其他形态找不到槽位时自动不生效。
 //
-//  · Regular 不叠加任何 tint，通过玻璃视图的 overrideUserInterfaceStyle 跟随真实场景外观。
-//    Clear 浅色不染色，深色沿用 DYYYGlassTintForStyle 的黑色 30% 染色。
+//  · Regular 不叠加 tint；材质透明度服从系统设置，深浅色跟随抖音以保证文字可读。
 //
 //  · 玻璃自身必须有有效圆角，宿主 masksToBounds 只是硬裁、不会给玻璃折射与高光。
 //    顶部半径取槽位实时 layer.cornerRadius 作为同心圆角下限；输入框跟随槽位实时半径。
@@ -20,7 +19,7 @@
 //  · 回复态输入区底色槽承载独立平角玻璃，主面板仅在确认它完整覆盖底部时让位。
 //    输入框另有独立玻璃，半径跟随宿主；不使用 UIGlassContainerEffect（嵌套会合并形状）。
 //
-//  · 深浅色从 UIWindowScene 的 trait 取：抖音把 window override 钉死为浅色。
+//  · 深浅色读取抖音主题，不以系统场景外观覆盖抖音自己的设置。
 //  · interactive 恒为 YES；玻璃不参与 hit-test，触摸源重定向到对应槽位及其子树。
 //  · 主面板若已有其他插件的 effect view，整项让行，只移除自身创建的视图。
 //
@@ -28,11 +27,9 @@
 #import "Integration/Headers/DYPlusAwemeHeaders.h"
 #import "Features/Glass/DYPlusCommentGlass.h"
 #import "Core/UI/DYPlusGlass.h"
+#import "Core/UI/DYPlusTheme.h"
 #import "Core/Utilities/DYPlusUtils.h"
-#import "Core/Utilities/DYPlusUtils.h"
-#import "Core/Utilities/DYPlusUtils.h"
-#import "Core/Utilities/DYPlusUtils.h"
-#import "Core/Utilities/DYPlusUtils.h"
+#import "Diagnostics/DYPlusUILog.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
@@ -72,6 +69,210 @@ static __weak UIViewController *gLastController = nil;
 static __weak UIView *gEmoticonPanel = nil;
 static NSUInteger gRenderOptimizeBlocks = 0;
 
+// 只拥有评论面板/输入栏内的单色前景；不改变层级、文字内容或彩色强调。
+@interface DYPlusCommentForegroundScope : NSObject
+@property(nonatomic, weak) UIView *root;
+@property(nonatomic, strong) NSHashTable<UIView *> *members;
+@end
+@implementation DYPlusCommentForegroundScope
+@end
+static char kForegroundScope, kForegroundOriginal, kForegroundApplied;
+static char kForegroundAttributedOriginal, kForegroundAttributedApplied;
+static BOOL gWritingForeground;
+static NSHashTable<DYPlusCommentForegroundScope *> *gForegroundScopes;
+static BOOL DYPlusCommentGlassEnabled(void);
+
+static UIColor *DYPlusCommentReadableAuxiliaryColor(BOOL secondary, UIColor *source) {
+    CGFloat r=0,g=0,b=0,a=0;
+    [source getRed:&r green:&g blue:&b alpha:&a];
+    CGFloat gray=(r+g+b)/3;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle==UIUserInterfaceStyleDark)
+            return [(secondary ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor) resolvedColorWithTraitCollection:traits];
+        BOOL high=traits.accessibilityContrast==UIAccessibilityContrastHigh;
+        return [UIColor colorWithWhite:MAX(0,gray-(high ? 0.08 : 0.04)) alpha:MIN(1,a+(high ? 0.10 : 0.05))];
+    }];
+}
+
+static UIColor *DYPlusCommentSemanticColor(UIColor *color) {
+    if (!color) return nil;
+    CGFloat r=0,g=0,b=0,a=0;
+    UIColor *resolved = [color resolvedColorWithTraitCollection:
+        [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight]];
+    if (![resolved getRed:&r green:&g blue:&b alpha:&a]) return color;
+    CGFloat spread = MAX(r, MAX(g,b)) - MIN(r, MIN(g,b));
+    if (spread > 0.08 || a < 0.01) return color;
+    CGFloat brightness = (r+g+b)/3;
+    if (a < 0.4 || (brightness > 0.75 && brightness < 0.85)) return DYPlusCommentReadableAuxiliaryColor(NO,resolved);
+    if (a < 0.8 || (brightness >= 0.25 && brightness <= 0.75)) return DYPlusCommentReadableAuxiliaryColor(YES,resolved);
+    return UIColor.labelColor;
+}
+
+// 普通文字才参与语义色映射。实色小标签、强调底板和控件内容保持宿主颜色；
+// 不按文案、身份或私有标签类识别，也不接管这些控件的能力。
+static BOOL DYPlusCommentForegroundExcluded(UIView *view) {
+    UIFont *font = [view isKindOfClass:UILabel.class] ? ((UILabel *)view).font
+        : [view isKindOfClass:UITextView.class] ? ((UITextView *)view).font : nil;
+    CGFloat compactHeight = (font ?: [UIFont systemFontOfSize:UIFont.systemFontSize]).lineHeight * 2.0;
+    for (UIView *node=view; node; node=node.superview) {
+        DYPlusCommentForegroundScope *scope = objc_getAssociatedObject(node,&kForegroundScope);
+        if (scope.root == node) break; // 面板底色不影响普通文字资格。
+        if ([node isKindOfClass:UIControl.class] || [node isKindOfClass:UIVisualEffectView.class]) return YES;
+        CGFloat r=0,g=0,b=0,a=0;
+        UIColor *background = [node.backgroundColor resolvedColorWithTraitCollection:node.traitCollection];
+        if (![background getRed:&r green:&g blue:&b alpha:&a] || a < 0.5) continue;
+        BOOL colored = MAX(r,MAX(g,b))-MIN(r,MIN(g,b)) > 0.08;
+        BOOL compactPlate = node != view && !CGRectIsEmpty(node.bounds) && CGRectGetHeight(node.bounds) <= compactHeight;
+        if (colored || compactPlate) return YES;
+    }
+    return NO;
+}
+
+static UIColor *DYPlusCommentColorForView(UIView *view, UIColor *color) {
+    UIColor *semantic = DYPlusCommentSemanticColor(color);
+    if (semantic == color && semantic != UIColor.labelColor) return color;
+    // 只解析普通文字的宿主主题色，不 override 面板或控件的 traits。
+    UIUserInterfaceStyle style = DYPlusThemeIsDark() ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    UITraitCollection *traits = [UITraitCollection traitCollectionWithTraitsFromCollections:@[
+        view.traitCollection, [UITraitCollection traitCollectionWithUserInterfaceStyle:style]]];
+    return [semantic resolvedColorWithTraitCollection:traits];
+}
+
+static void DYPlusCommentRestoreViewForeground(UIView *view) {
+    UIColor *original = objc_getAssociatedObject(view,&kForegroundOriginal);
+    UIColor *applied = objc_getAssociatedObject(view,&kForegroundApplied);
+    NSAttributedString *attributes = objc_getAssociatedObject(view,&kForegroundAttributedOriginal);
+    NSAttributedString *attributesApplied = objc_getAssociatedObject(view,&kForegroundAttributedApplied);
+    BOOL restoreAttributes = attributes && [[(id)view attributedText] isEqual:attributesApplied];
+    gWritingForeground = YES;
+    @try {
+        if (original && [[(id)view textColor] isEqual:applied]) [(id)view setTextColor:original];
+        if (restoreAttributes) {
+            NSRange selection = [view isKindOfClass:UITextView.class] ? ((UITextView *)view).selectedRange : NSMakeRange(0,0);
+            [(id)view setAttributedText:attributes];
+            if ([view isKindOfClass:UITextView.class]) ((UITextView *)view).selectedRange = selection;
+        }
+    } @finally { gWritingForeground = NO; }
+    const void *keys[] = {&kForegroundScope, &kForegroundOriginal, &kForegroundApplied,
+                         &kForegroundAttributedOriginal, &kForegroundAttributedApplied};
+    for (NSUInteger i=0; i<sizeof(keys)/sizeof(keys[0]); i++) {
+        objc_setAssociatedObject(view,keys[i],nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static BOOL DYPlusCommentForegroundManaged(UIView *view) {
+    if (!gForegroundScopes.count || !DYPlusCommentGlassEnabled()) return NO;
+    DYPlusCommentForegroundScope *scope = objc_getAssociatedObject(view, &kForegroundScope);
+    if (scope.root && [view isDescendantOfView:scope.root]
+        && objc_getAssociatedObject(scope.root, &kForegroundScope) == scope) {
+        if (!DYPlusCommentForegroundExcluded(view)) return YES;
+        DYPlusCommentRestoreViewForeground(view);
+        return NO;
+    }
+    // 异步出现/复用的文字在宿主第一次写色时就加入当前面板，不等下一次整页布局。
+    for (UIView *node = view.superview; node; node = node.superview) {
+        scope = objc_getAssociatedObject(node, &kForegroundScope);
+        if (scope.root != node) continue;
+        if (DYPlusCommentForegroundExcluded(view)) {
+            DYPlusCommentRestoreViewForeground(view);
+            return NO;
+        }
+        objc_setAssociatedObject(view, &kForegroundScope, scope, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [scope.members addObject:view];
+        return YES;
+    }
+    return NO;
+}
+
+static UIColor *DYPlusCommentMapForeground(UIView *view, UIColor *color) {
+    if (!NSThread.isMainThread || gWritingForeground || !DYPlusCommentForegroundManaged(view)) return color;
+    UIColor *mapped = DYPlusCommentColorForView(view,color);
+    objc_setAssociatedObject(view, &kForegroundOriginal, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view, &kForegroundApplied, mapped, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return mapped;
+}
+
+static NSAttributedString *DYPlusCommentMapAttributed(UIView *label, NSAttributedString *text) {
+    if (!NSThread.isMainThread || gWritingForeground || !DYPlusCommentForegroundManaged(label)) return text;
+    NSMutableAttributedString *mapped = [text mutableCopy];
+    __block BOOL changed = NO;
+    [text enumerateAttribute:NSForegroundColorAttributeName inRange:NSMakeRange(0, text.length)
+                    options:0 usingBlock:^(id color, NSRange range, __unused BOOL *stop) {
+        if (![color isKindOfClass:UIColor.class]) return;
+        UIColor *replacement = DYPlusCommentColorForView(label,color);
+        if (replacement != color) {
+            [mapped addAttribute:NSForegroundColorAttributeName value:replacement range:range];
+            changed = YES;
+        }
+    }];
+    NSAttributedString *result = changed ? [mapped copy] : text;
+    objc_setAssociatedObject(label, &kForegroundAttributedOriginal, text, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(label, &kForegroundAttributedApplied, result, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+
+static void DYPlusCommentAdoptForegroundWalk(UIView *view, DYPlusCommentForegroundScope *scope, NSUInteger *budget) {
+    if (!*budget || [view isKindOfClass:UIVisualEffectView.class]) return;
+    --*budget;
+    if ([view isKindOfClass:UILabel.class] || [view isKindOfClass:UITextView.class]) {
+        if (DYPlusCommentForegroundExcluded(view)) {
+            DYPlusCommentRestoreViewForeground(view);
+            return;
+        }
+        objc_setAssociatedObject(view, &kForegroundScope, scope, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [scope.members addObject:view];
+        UIColor *source = objc_getAssociatedObject(view, &kForegroundOriginal);
+        if (!source) source = [(id)view textColor];
+        UIColor *color = DYPlusCommentMapForeground(view, source);
+        NSAttributedString *attributes = nil;
+        if ([view isKindOfClass:UILabel.class] || [view isKindOfClass:UITextView.class]) {
+            NSAttributedString *current = [(id)view attributedText];
+            NSAttributedString *applied = objc_getAssociatedObject(view, &kForegroundAttributedApplied);
+            // 复用 cell 的 setText: 也可能绕过 setAttributedText:，不能写回上一条评论。
+            attributes = [current isEqual:applied] ? objc_getAssociatedObject(view, &kForegroundAttributedOriginal) : current;
+            attributes = DYPlusCommentMapAttributed(view, attributes);
+        }
+        gWritingForeground = YES;
+        @try {
+            if (![[((id)view) textColor] isEqual:color]) [(id)view setTextColor:color];
+            if (attributes && ![[(id)view attributedText] isEqual:attributes]) {
+                NSRange selection = [view isKindOfClass:UITextView.class] ? ((UITextView *)view).selectedRange : NSMakeRange(0,0);
+                [(id)view setAttributedText:attributes];
+                if ([view isKindOfClass:UITextView.class]) ((UITextView *)view).selectedRange = selection;
+            }
+        } @finally { gWritingForeground = NO; }
+    }
+    if ([view isKindOfClass:UIImageView.class]) return; // 头像/表情/媒体保持原样。
+    for (UIView *child in view.subviews) DYPlusCommentAdoptForegroundWalk(child, scope, budget);
+}
+
+static void DYPlusCommentAdoptForeground(UIView *root) {
+    if (!root) return;
+    DYPlusCommentForegroundScope *scope = objc_getAssociatedObject(root, &kForegroundScope);
+    if (!scope || scope.root != root) {
+        scope = [DYPlusCommentForegroundScope new];
+        scope.root = root;
+        scope.members = [NSHashTable weakObjectsHashTable];
+        if (!gForegroundScopes) gForegroundScopes = [NSHashTable weakObjectsHashTable];
+        [gForegroundScopes addObject:scope];
+        objc_setAssociatedObject(root, &kForegroundScope, scope, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSUInteger budget = 900;
+    DYPlusCommentAdoptForegroundWalk(root, scope, &budget);
+}
+
+static void DYPlusCommentRestoreForeground(UIView *root) {
+    DYPlusCommentForegroundScope *scope = objc_getAssociatedObject(root, &kForegroundScope);
+    if (!scope || scope.root != root) return;
+    objc_setAssociatedObject(root, &kForegroundScope, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [gForegroundScopes removeObject:scope];
+    for (UIView *view in scope.members.allObjects) {
+        if (objc_getAssociatedObject(view, &kForegroundScope) != scope) continue;
+        DYPlusCommentRestoreViewForeground(view);
+    }
+}
+
+#ifndef DYPLUS_COMMENT_FOREGROUND_TEST
 static void DYPlusSyncPanelGlassHeight(void);
 
 UIView *DYPlusCommentGlassCurrentSlot(void) {
@@ -94,8 +295,9 @@ static BOOL DYPlusViewIsVisible(UIView *view) {
 
 #pragma mark - 材质与外观
 
-// 抖音的 window override 恒为浅色，真实系统外观从 UIWindowScene 取。
+// 评论深浅色与文字使用抖音主题；玻璃透明度/色调由系统控制。
 static UIUserInterfaceStyle gGlassStyle = UIUserInterfaceStyleUnspecified;
+static UIAccessibilityContrast gGlassContrast;
 
 static BOOL DYPlusCommentGlassEnabled(void) {
     return DYPlusGlassOSAvailable() && DYPlusPrefBool(DYPlusKeyCommentGlass);
@@ -106,13 +308,18 @@ BOOL DYPlusCommentGlassOn(void) {
 }
 
 static BOOL DYPlusCommentGlassUsesClearMaterial(void) {
-    return DYPlusGlassOSAvailable() && DYPlusPrefBool(DYPlusKeyCommentGlassClear);
+    return NO; // 旧强制 Clear 键不再覆盖系统玻璃偏好。
 }
 
 // 外观、Regular/Clear 档位或 tint 不变时不重建 effect，避免布局回调打断动画。
-static void DYPlusApplyGlassStyle(UIUserInterfaceStyle style, BOOL animated) API_AVAILABLE(ios(26.0)) {
-    if (style == UIUserInterfaceStyleUnspecified) return;
+static void DYPlusApplyGlassStyle(__unused UIUserInterfaceStyle requestedStyle, BOOL animated) API_AVAILABLE(ios(26.0)) {
+    UIUserInterfaceStyle style = DYPlusThemeIsDark() ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    UIAccessibilityContrast contrast=gObservedScene.traitCollection.accessibilityContrast;
+    BOOL foregroundChanged=gGlassStyle!=style || gGlassContrast!=contrast;
     gGlassStyle = style;
+    gGlassContrast=contrast;
+    if (foregroundChanged) for (DYPlusCommentForegroundScope *scope in gForegroundScopes.allObjects)
+        if (scope.root.window && !scope.root.hidden) DYPlusCommentAdoptForeground(scope.root);
 
     BOOL clear = DYPlusCommentGlassUsesClearMaterial();
     NSArray<UIVisualEffectView *> *carriers = gGlassCarriers.allObjects;
@@ -139,7 +346,7 @@ static void DYPlusObserveGlassStyle(UIView *host) API_AVAILABLE(ios(26.0)) {
     UIWindowScene *scene = host.window.windowScene;
     if (!scene || scene == gObservedScene) return;
     gObservedScene = scene;
-    [scene registerForTraitChanges:@[ UITraitUserInterfaceStyle.class ]
+    [scene registerForTraitChanges:@[ UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class ]
                        withHandler:^(UIWindowScene *changed, __unused UITraitCollection *previous) {
         DYPlusApplyGlassStyle(changed.traitCollection.userInterfaceStyle, YES);
     }];
@@ -227,6 +434,10 @@ typedef NS_ENUM(NSUInteger, DYPlusGlassShape) {
 static void DYPlusApplyGlassShape(UIVisualEffectView *glass, UIView *slot, DYPlusGlassShape shape)
     API_AVAILABLE(ios(26.0)) {
     if (shape == DYPlusGlassShapeFlat) return;
+    static char shapeKey;
+    NSArray *signature=@[@(shape),@(slot.layer.cornerRadius)];
+    if ([objc_getAssociatedObject(glass,&shapeKey) isEqual:signature]) return;
+    objc_setAssociatedObject(glass,&shapeKey,signature,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (shape == DYPlusGlassShapeField) {
         CGFloat radius = slot.layer.cornerRadius;
         glass.cornerConfiguration = radius > 0.0
@@ -256,8 +467,7 @@ static void DYPlusMaterializeGlass(UIVisualEffectView *glass, UIViewController *
             return;
         }
 
-        UIUserInterfaceStyle style = gGlassStyle;
-        if (style == UIUserInterfaceStyleUnspecified) style = DYPlusGlassStyleForView(glass);
+        UIUserInterfaceStyle style = DYPlusThemeIsDark() ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
         BOOL clear = DYPlusCommentGlassUsesClearMaterial();
         glass.overrideUserInterfaceStyle = DYPlusGlassOverrideStyle(clear, style);
         DYPlusGlassInstallEffect(glass, DYPlusGlassMakeEffect(clear, style, YES), clear, style);
@@ -411,8 +621,8 @@ static void DYPlusSyncPanelGlassHeight(void) {
     if (!CGRectEqualToRect(panelGlass.frame, target)) panelGlass.frame = target;
 }
 
-// 小表情栏位于键盘的独立 window。只有能证明它完全落在输入栏玻璃之内时才清底色，
-// 否则保留抖音原样，避免出现没有玻璃承接的透明横条。
+// 小表情栏只有完全落在已渲染的输入栏玻璃范围内才清背景；
+// 宿主的内容、布局、显隐、触摸和表情行为保持原样。
 static void DYPlusApplyEmoticonPanel(void) {
     UIView *panel = gEmoticonPanel;
     UIVisualEffectView *inputGlass = objc_getAssociatedObject(gLastInputBackdrop, &kSlotGlassKey);
@@ -462,7 +672,7 @@ static void DYPlusMaterializeSlotGlass(UIView *slot, UIViewController *controlle
     if (glass) DYPlusMaterializeGlass(glass, controller);
 }
 
-static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(ios(26.0)) {
+static void DYPlusCommentGlassSyncPass(UIViewController *controller) API_AVAILABLE(ios(26.0)) {
     BOOL enabled = DYPlusCommentGlassEnabled();
     if (!enabled && !gEverAttached) return;
 
@@ -472,6 +682,8 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
     UIView *inputContainer = DYPlusInputContainer(controller);
 
     if (!enabled) {
+        DYPlusCommentRestoreForeground(panel);
+        DYPlusCommentRestoreForeground(inputContainer);
         // 还原一次即收敛：槽位记忆清空后，后续布局只剩几次空查找。
         DYPlusDetachGlass(panel);
         UIView *backdrop = nil;
@@ -484,7 +696,7 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
     }
 
     DYPlusObserveGlassStyle(panel);
-    UIUserInterfaceStyle style = DYPlusGlassStyleForView(panel);
+    UIUserInterfaceStyle style = DYPlusThemeIsDark() ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
 
     // 本函数可能落在抖音的布局或键盘动画里，隐式动画会让玻璃几何拖在内容后面。
     // materialize 在几何就位后单独执行，不受这个 CATransaction 影响。
@@ -494,6 +706,8 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
 
     panelGlass = (UIVisualEffectView *)DYPlusAttachGlass(panel, DYPlusGlassShapeTopRounded, NO);
     if (panelGlass) {
+        DYPlusCommentAdoptForeground(panel);
+        DYPlusCommentAdoptForeground(inputContainer);
         gLastPanelSlot = panel;
 
         gLastController = controller;
@@ -521,6 +735,14 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
     }
 }
 
+static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(ios(26.0)) {
+    static BOOL syncing;
+    if (!NSThread.isMainThread || syncing) return;
+    syncing=YES;NSUInteger activity=DYPlusUILogBeginActivity("comment.layout");
+    @try { DYPlusCommentGlassSyncPass(controller); }
+    @finally { syncing=NO;DYPlusUILogEndActivity(activity); }
+}
+
 #pragma mark - Hook
 
 // DYYYCommentBottomBar.xm 也在这两个方法上挂了一层（底栏抑制），两处分属两个功能、各有各的开关，
@@ -546,7 +768,12 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
 - (void)setBackgroundColor:(UIColor *)color {
     if ((objc_getAssociatedObject(self, &kCoverOriginalColorKey)
          || objc_getAssociatedObject(self, &kSlotOriginalColorKey))
-        && DYPlusColorIsOpaque(color)) {
+        && DYPlusColorIsOpaque(color) && DYPlusCommentGlassEnabled()) {
+        // 复用或主题切换后，关开关时应恢复宿主最新的底色。
+        if (objc_getAssociatedObject(self, &kSlotOriginalColorKey))
+            objc_setAssociatedObject(self, &kSlotOriginalColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (objc_getAssociatedObject(self, &kCoverOriginalColorKey))
+            objc_setAssociatedObject(self, &kCoverOriginalColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         %orig(UIColor.clearColor);
         return;
     }
@@ -555,12 +782,45 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
 
 %end
 
+%hook UILabel
+- (void)setTextColor:(UIColor *)color {
+    UIColor *mapped = DYPlusCommentMapForeground(self, color);
+    %orig(mapped);
+}
+- (void)setAttributedText:(NSAttributedString *)text {
+    NSAttributedString *mapped = DYPlusCommentMapAttributed(self, text);
+    %orig(mapped);
+}
 %end
 
+%hook UITextView
+- (void)setTextColor:(UIColor *)color {
+    UIColor *mapped = DYPlusCommentMapForeground(self, color);
+    %orig(mapped);
+}
+- (void)setAttributedText:(NSAttributedString *)text {
+    NSAttributedString *mapped = DYPlusCommentMapAttributed(self, text);
+    %orig(mapped);
+}
+%end
+
+%end
+
+// 40.7.0 的输入背景直接通过 refreshLayout 驱动，回复/键盘变化不必等面板布局。
+%group DYPlusCommentInputRefresh
+%hook AWECommentInputBackgroundView
+- (void)refreshLayout {
+    %orig;
+    if (@available(iOS 26.0, *)) {
+        if (gLastController) DYPlusCommentGlassSync(gLastController);
+    }
+}
+%end
+%end
+
+// 仅同步玻璃背景，原生表情栏仍先执行自身完整布局。
 %group DYPlusCommentEmoticonHook
-
 %hook AWECommentMiniEmoticonPanelView
-
 - (void)layoutSubviews {
     %orig;
     gEmoticonPanel = self;
@@ -571,17 +831,13 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
         }
     }
 }
-
+%end
 %end
 
-%end
-
-// 热更新启用的不透明绘制优化会把评论列表和文字视图刷成实色，遮住液态玻璃。
-// 仅在评论玻璃实际开启时关闭该 AB 网关；类或方法不存在时不会安装本 hook。
+// 保留玻璃背景兼容：不透明绘制优化会覆盖底层玻璃。
+// 仅玻璃启用时让宿主使用正常透明绘制路径，其他情况完整走原方法。
 %group DYPlusCommentRenderOptimizeHook
-
 %hook AWECommentABTestSettings
-
 + (BOOL)enableCommentRenderingOptimize:(id)context {
     if (DYPlusCommentGlassEnabled()) {
         gRenderOptimizeBlocks++;
@@ -589,9 +845,7 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
     }
     return %orig;
 }
-
 %end
-
 %end
 
 #pragma mark - 设置项注册
@@ -602,6 +856,17 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
 
     if (DYPlusGlassOSAvailable()) {
         %init(DYPlusCommentGlassHooks);
+        Method refresh = class_getInstanceMethod(NSClassFromString(@"AWECommentInputBackgroundView"), @selector(refreshLayout));
+        if (refresh && strcmp(method_getTypeEncoding(refresh), "v16@0:8") == 0) %init(DYPlusCommentInputRefresh);
+        for (NSNotificationName name in @[DYPlusHostThemeDidChangeNotification, @"DYYYSettingChanged", UIApplicationDidBecomeActiveNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(__unused NSNotification *note) {
+                    if (@available(iOS 26.0, *)) {
+                        if (gLastController) DYPlusCommentGlassSync(gLastController);
+                        DYPlusApplyGlassStyle(UIUserInterfaceStyleUnspecified, YES);
+                    }
+                }];
+        }
         if (NSClassFromString(@"AWECommentMiniEmoticonPanelView")) {
             %init(DYPlusCommentEmoticonHook);
         }
@@ -611,3 +876,4 @@ static void DYPlusCommentGlassSync(UIViewController *controller) API_AVAILABLE(i
         }
     }
 }
+#endif // DYPLUS_COMMENT_FOREGROUND_TEST

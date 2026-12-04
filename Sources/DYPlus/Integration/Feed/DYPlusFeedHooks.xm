@@ -1,11 +1,15 @@
 #import "Core/Runtime/DYPlusRuntime.h"
+#import "Core/UI/DYPlusUIContext.h"
 #import "Integration/Common/DYPlusHookShared.h"
+#import "Features/Live/DYPlusLiveBottomAvoidance.h"
 
 %hook AWEFeedTabJumpGuideView
 
 - (void)layoutSubviews {
 	%orig;
-	[self removeFromSuperview];
+	if (DYPlusCachedBool(@"DYYYHideFeedTabJumpGuide")) {
+		self.hidden = YES;
+	}
 }
 
 %end
@@ -53,6 +57,7 @@
 	if (self.superview) {
 		[self.superview bringSubviewToFront:self];
 	}
+    DYPlusRefreshLandscapeEntry(self);
 }
 
 %end
@@ -63,11 +68,13 @@
 
 	UIView *superview = self.superview;
 
-	if ([superview isKindOfClass:NSClassFromString(@"AWEBaseElementView")]) {
+    if ([superview isKindOfClass:NSClassFromString(@"AWEBaseElementView")]) {
 		if (DYPlusCachedBool(@"DYYYHideCancelMute")) {
 			self.hidden = YES;
 		}
 	}
+    DYPlusRefreshFeedInformationOverlays();
+    DYPlusLiveScheduleForView(self);
 }
 %end
 
@@ -92,7 +99,7 @@
 
 - (void)p_addViews {
 	// 检查用户偏好设置
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHidePOIEntryAnchor")) {
 		// 直接跳过视图添加流程
 		return;
 	}
@@ -102,7 +109,7 @@
 
 - (void)setIconUrls:(id)arg1 defaultImage:(id)arg2 {
 	// 根据需求选择是否拦截资源加载
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHidePOIEntryAnchor")) {
 		%orig(nil, nil);
 		return;
 	}
@@ -112,7 +119,7 @@
 
 - (void)setContentSize:(CGSize)arg1 {
 	// 可选：动态调整尺寸计算逻辑
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHidePOIEntryAnchor")) {
 		// 计算不包含评论视图的尺寸
 		CGSize newSize = CGSizeMake(arg1.width, arg1.height - 44); // 示例减法
 		%orig(newSize);
@@ -256,36 +263,50 @@
 			[self removeFromSuperview];
 		}
 		self.hidden = YES;
+		DYPlusRefreshFeedInformationOverlays();
 		return;
 	}
 	%orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)didMoveToSuperview {
+    %orig;
+    DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL changed = (self.hidden != hidden);
+    %orig(hidden);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    BOOL changed = (fabs(self.alpha - alpha) > 0.001);
+    %orig(alpha);
+    if (changed) DYPlusRefreshFeedInformationOverlays();
 }
 %end
 
-%hook AWEAwemeModel
-
-- (void)live_callInitWithDictyCategoryMethod:(id)arg1 {
-    if (self.currentAweme && [self.currentAweme isLive] && DYPlusCachedBool(@"DYYYisSkipLive")) {
-        return;
+static BOOL DYPlusAwemeModelIsLive(AWEAwemeModel *m) {
+    if (!m) {
+        return NO;
     }
-    %orig;
+    if ([m respondsToSelector:@selector(cellRoom)] && m.cellRoom != nil) {
+        return YES;
+    }
+    if ([m respondsToSelector:@selector(videoFeedTag)] && [m.videoFeedTag isEqualToString:@"直播中"]) {
+        return YES;
+    }
+    if ([m respondsToSelector:@selector(isLive)] && [m isLive]) {
+        id room = DYPlusObjectProperty(m, @"room")
+            ?: DYPlusObjectProperty(m, @"rawDataRoomModel")
+            ?: DYPlusObjectProperty(m, @"rawHTSLiveRoomModel");
+        if (room && room != NSNull.null) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
-+ (id)liveStreamURLJSONTransformer {
-    return DYPlusCachedBool(@"DYYYisSkipLive") ? nil : %orig;
-}
-
-+ (id)relatedLiveJSONTransformer {
-    return DYPlusCachedBool(@"DYYYisSkipLive") ? nil : %orig;
-}
-
-+ (id)rawModelFromLiveRoomModel:(id)arg1 {
-    return DYPlusCachedBool(@"DYYYisSkipLive") ? nil : %orig;
-}
-
-+ (id)aweLiveRoom_subModelPropertyKey {
-    return DYPlusCachedBool(@"DYYYisSkipLive") ? nil : %orig;
-}
+%hook AWEAwemeModel
 
 %new
 - (BOOL)contentFilter {
@@ -300,8 +321,8 @@
 	// P2-4：广告检测改用 DYYYUtils 统一判定，覆盖 checkIsAd/isHardAd/isAds 等明确广告标记
 	BOOL shouldFilterAds = noAds && [DYPlusUtils isAdvertisementAwemeModel:self];
 
-	// P2-5：直播过滤改用 cellRoom != nil 或 videoFeedTag 判定，避免误杀带 liveReason 占位的非直播作品
-	BOOL isLive = (self.cellRoom != nil) || [self.videoFeedTag isEqualToString:@"直播中"];
+	// 统一直播判定：避免破坏全局直播模型解析，仅在推荐/过滤链路生效
+	BOOL isLive = DYPlusAwemeModelIsLive(self);
 	BOOL shouldFilterRec = skipLive && isLive;
 
 	BOOL shouldFilterHotSpot = skipHotSpot && self.hotSpotLynxCardModel;
@@ -324,9 +345,18 @@
 	// 过滤包含指定拍同款的视频（预编译缓存）
 	NSArray *propKeywordsList = DYPlusCachedKeywordList(@"DYYYFilterProp");
 
-	// 获取需要过滤的用户列表
-	NSString *filterUsers = DYPlusCachedString(@"DYYYFilterUsers");
-	NSArray *usersList = DYPlusCachedKeywordList(@"DYYYFilterUsers");
+	// 获取需要过滤的用户列表（兼容大小写键名）
+	NSString *filterUsersUpper = DYPlusCachedString(@"DYYYFilterUsers");
+	NSString *filterUsersLower = DYPlusCachedString(@"DYYYfilterUsers");
+	NSString *filterUsers = filterUsersUpper.length > 0 ? filterUsersUpper : filterUsersLower;
+	NSMutableArray *mergedUsers = [NSMutableArray array];
+	for (NSString *entry in DYPlusCachedKeywordList(@"DYYYFilterUsers")) {
+		if (![mergedUsers containsObject:entry]) [mergedUsers addObject:entry];
+	}
+	for (NSString *entry in DYPlusCachedKeywordList(@"DYYYfilterUsers")) {
+		if (![mergedUsers containsObject:entry]) [mergedUsers addObject:entry];
+	}
+	NSArray *usersList = [mergedUsers copy];
 
 	NSInteger filterLowLikesThreshold = DYPlusCachedInteger(@"DYYYfilterLowLikes");
 
@@ -471,7 +501,7 @@
 
     // --- 配置读取 ---
     NSInteger daysThreshold = DYPlusGetInteger(@"DYYYfiltertimelimit");
-    BOOL skipLive = DYPlusGetBool(@"DYYYisSkipLive");
+    BOOL skipLive = DYPlusCachedBool(@"DYYYisSkipLive");
     NSInteger minLikesThreshold = DYPlusGetInteger(@"DYYYfilterLowLikes");
     BOOL skipPhotoText = DYPlusGetBool(@"DYYYSkipPhotoText");
     BOOL skipPhoto = DYPlusGetBool(@"DYYYSkipPhoto");
@@ -496,14 +526,8 @@
             continue;
         }
 
-        // 2. 直播过滤逻辑 (仅依赖 cellRoom / videoFeedTag)
-        if (skipLive &&
-            [m respondsToSelector:@selector(cellRoom)] && m.cellRoom != nil) {
-            continue;
-        }
-        if (skipLive &&
-            [m respondsToSelector:@selector(videoFeedTag)] &&
-            [m.videoFeedTag isEqualToString:@"直播中"]) {
+        // 2. 直播过滤逻辑
+        if (skipLive && DYPlusAwemeModelIsLive(m)) {
             continue;
         }
 
@@ -1473,3 +1497,118 @@
     }
 }
 %end
+
+// 具名商品卡页面保留宿主排版，仅提供底栏上方的可用 viewport。
+@interface AWEECFeedGoodsCardViewController : UIViewController @end
+@interface AWEFeedNearbyMallCardViewController : UIViewController @end
+@interface AWEFeedNearbyShopCardViewController : UIViewController @end
+%group DYPlusCommerceCardViewport
+%hook AWEECFeedGoodsCardViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig(animated);
+    DYPlusScheduleCommerceViewport(self.viewIfLoaded);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    DYPlusScheduleCommerceViewport(self.viewIfLoaded);
+}
+%end
+%hook AWEFeedNearbyMallCardViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig(animated);
+    DYPlusScheduleCommerceViewport(self.viewIfLoaded);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    DYPlusScheduleCommerceViewport(self.viewIfLoaded);
+}
+%end
+%hook AWEFeedNearbyShopCardViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig(animated);
+    DYPlusScheduleCommerceViewport(self.viewIfLoaded);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    DYPlusScheduleCommerceViewport(self.viewIfLoaded);
+}
+%end
+%end
+@interface DYPlusPOIDynamicCardController : UIViewController @end
+static void DYPlusSchedulePOICard(id controller, NSString *property) {
+    UIView *root=((UIViewController *)controller).viewIfLoaded;
+    id card=DYPlusObjectProperty(controller,property);
+    if ([card isKindOfClass:UIView.class] && [card isDescendantOfView:root]) DYPlusScheduleCommerceViewport(card);
+}
+%group DYPlusPOIDynamicCardViewport
+%hook DYPlusPOIDynamicCardController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    DYPlusSchedulePOICard(self,@"dcard");
+}
+- (void)configureWithModel:(id)model {
+    %orig;
+    DYPlusSchedulePOICard(self,@"dcard");
+}
+- (void)didDisplay {
+    %orig;
+    DYPlusSchedulePOICard(self,@"dcard");
+}
+%end
+%end
+@interface DYPlusPOIGoodsCardController : UIViewController @end
+%group DYPlusPOIGoodsCardViewport
+%hook DYPlusPOIGoodsCardController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    DYPlusSchedulePOICard(self,@"poiContentView");
+}
+- (void)setupContentView {
+    %orig;
+    DYPlusSchedulePOICard(self,@"poiContentView");
+}
+- (void)__layoutUI {
+    %orig;
+    DYPlusSchedulePOICard(self,@"poiContentView");
+}
+- (void)didDisplay {
+    %orig;
+    DYPlusSchedulePOICard(self,@"poiContentView");
+}
+%end
+%end
+@interface DYPlusPOIDynamicViewport : UIView @end
+%group DYPlusPOIDynamicViewportReflow
+%hook DYPlusPOIDynamicViewport
+- (BOOL)supportsWindowResize {
+    BOOL supported=%orig;
+    if (supported) return YES;
+    // 40.7.0 原生 resize 路径只接受 140 型动态卡及精确容器类。
+    // 仅为插件已缩短的首页卡片放开折叠屏/实验开关，保留上述模板限制。
+    if ([self class]!=NSClassFromString(@"AWEDynamicCardContainer")) return NO;
+    AWEAwemeModel *model=DYPlusObjectProperty(self,@"awemeModel");
+    return [model respondsToSelector:@selector(awemeType)] && model.awemeType==140
+        && DYPlusCommerceViewportNeedsReflow(self);
+}
+- (void)layoutSubviews {
+    %orig;
+    // 宿主 layout 自行发送并去重 windowResize；这里只补登记祖先的布局调度。
+    DYPlusRefreshCommerceViewportForView(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    DYPlusRefreshCommerceViewportForView(self);
+}
+%end
+%end
+%ctor {
+    %init;
+    if (NSClassFromString(@"AWEECFeedGoodsCardViewController") && NSClassFromString(@"AWEFeedNearbyMallCardViewController") && NSClassFromString(@"AWEFeedNearbyShopCardViewController")) %init(DYPlusCommerceCardViewport);
+    Class dynamic=NSClassFromString(@"AWEFeedPOIDynamicCardCellViewController");
+    if (dynamic && [dynamic isSubclassOfClass:UIViewController.class]) %init(DYPlusPOIDynamicCardViewport,DYPlusPOIDynamicCardController=dynamic);
+    Class goods=NSClassFromString(@"AWEFeedConcernPOIGoodsCellViewController");
+    if (goods && [goods isSubclassOfClass:UIViewController.class]) %init(DYPlusPOIGoodsCardViewport,DYPlusPOIGoodsCardController=goods);
+    Class viewport=NSClassFromString(@"AWEDynamicCardContainer");
+    if (viewport && [viewport isSubclassOfClass:UIView.class]
+        && class_getInstanceMethod(viewport,@selector(supportsWindowResize))) %init(DYPlusPOIDynamicViewportReflow,DYPlusPOIDynamicViewport=viewport);
+}

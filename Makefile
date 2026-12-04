@@ -1,7 +1,7 @@
 # 插件：显示编译成功，显示的信息
 PACKAGE_IDENTIFIER = com.xiaolegun.douyinplus
 PACKAGE_NAME = DouYinPlus
-PACKAGE_VERSION = 0.1
+PACKAGE_VERSION = 0.1.0
 PACKAGE_ARCHITECTURE = iphoneos-arm64
 PACKAGE_REVISION = 1
 PACKAGE_SECTION = Tweaks
@@ -12,7 +12,7 @@ PACKAGE_DESCRIPTION = DouYinPlus by xiaoleGun
 define Package/$(PACKAGE_IDENTIFIER)
   Package: com.xiaolegun.douyinplus
   Name: DouYinPlus
-  Version: 0.1
+  Version: 0.1.0
   Architecture: iphoneos-arm64
   Author: xiaoleGun
   Section: Tweaks

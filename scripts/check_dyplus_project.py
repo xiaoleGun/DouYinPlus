@@ -31,7 +31,7 @@ modules = (root / "Build/DYPlusModules.mk").read_text()
 control = (root / "control").read_text()
 branding = (sources / "Settings/DYPlusBranding.h").read_text()
 demand("DYPLUS_RELEASE ?= 1" in makefile, "daily/default build must exclude developer tooling")
-demand("PACKAGE_VERSION = 0.1" in makefile and "Version: 0.1" in control and '@"0.1"' in branding, "version metadata must agree")
+demand("PACKAGE_VERSION = 0.1.0" in makefile and "Version: 0.1.0" in control and '@"0.1.0"' in branding, "version metadata must agree")
 demand("Name: DouYinPlus" in control and "Author: xiaoleGun" in control and '@"DouYinPlus"' in branding, "public package/title must remain DouYinPlus")
 demand("firmware (>= 15.0)" in control, "package minimum OS must match target 15.0")
 units = re.findall(r"Sources/[\w/]+\.(?:xm|mm|m|c)\b", modules)
@@ -57,7 +57,46 @@ extern_block = header.split('extern "C" {', 1)[1].split("\n}", 1)[0]
 demand("getCurrentABTestData" in extern_block and "loadFixedABTestData" in extern_block, "C/ObjC++ interface linkage must agree")
 
 # Active namespace/import/build-order regression guards.
-build_order_hash = hashlib.sha256("\n".join(units).encode()).hexdigest()
+comment_glass = contents[sources / "Features/Glass/DYPlusCommentGlass.xm"]
+demand(set(re.findall(r"(?m)^%hook\s+(\w+)", comment_glass)) <= {
+    "AWECommentContainerViewController", "AWECommentInputBackgroundView", "UIView", "UILabel", "UITextView",
+    # 保留液态玻璃原有背景兼容路径，不增加身份/标签/行为 hook。
+    "AWECommentMiniEmoticonPanelView", "AWECommentABTestSettings"
+}, "comment glass must only own background/text refresh and existing glass background compatibility")
+demand("DYPlusCommentNativeMark" not in comment_glass,
+       "comment glass must not special-case identity marks")
+demand("root.overrideUserInterfaceStyle =" not in comment_glass,
+       "comment readability must not override native panel/control appearance")
+fullscreen_hooks = contents[sources / "Integration/Comments/DYPlusFullScreenCommentHooks.xm"]
+demand("%hook TTMetalView" not in fullscreen_hooks, "never shift Metal centers again: fullscreen viewport owns sizing")
+renderer_hook=fullscreen_hooks.split("%hook DYPlusFullscreenRenderer",1)[1].split("%end",1)[0]
+demand("setFrame:" not in renderer_hook and "setCenter:" not in renderer_hook and "DYPlusFullscreenPlayerCanvasHooks" not in fullscreen_hooks,
+       "native decoder crop/vertex matrices must not be invalidated by renderer or player geometry rewrites")
+detail_frame_hook = fullscreen_hooks.split("%hook AWEAwemeDetailTableView", 1)[1].split("%end", 1)[0]
+demand("DYPlusFullscreenViewportFrame" not in detail_frame_hook and "fmod(" not in detail_frame_hook,
+       "detail paging viewport must not diverge from native rowHeight/contentOffset")
+story_hooks = contents[sources / "Integration/Feed/DYPlusStoryFeedHooks.xm"]
+demand("frame.origin.y +=" not in story_hooks, "personal work images must not accumulate bottom-bar offsets")
+player_hooks = contents[sources / "Integration/Playback/DYPlusPlayerInteractionHooks.xm"]
+demand("contentView.frame = frame" not in player_hooks, "player content frame must normalize once at its write point")
+feed_hooks = contents[sources / "Integration/Feed/DYPlusFeedLayoutHooks.xm"]
+feed_layout = feed_hooks.split("%hook AWEFeedTableView", 1)[1].split("%end", 1)[0]
+demand("DYPlusRefreshFullscreenFeedLayout" in feed_layout and "DYPlusFullscreenFeedFrame(self,frame)" in feed_layout,
+       "immersive paging frame must use the shared fullscreen height")
+demand("DYPlusFullscreenViewportFrame" not in story_hooks and "DYPlusFullscreenViewportFrame(self.view" not in player_hooks,
+       "fullscreen must never enlarge the story/description/interaction layer")
+video_background = contents[sources / "Core/UI/DYPlusUtilsTraversal.m"].split("// 分页、行高与 contentOffset", 1)[1].split("static char kInformationOriginal", 1)[0]
+demand("UIBackgroundExtensionView" not in video_background and "snapshotViewAfterScreenUpdates" not in video_background
+       and "drawViewHierarchyInRect" not in video_background,
+       "video presentation must not snapshot or blur media")
+demand("UIGlassEffect" not in video_background and "lastHeight" in video_background and "CaptureFullscreenAnchor" in video_background
+       and "cell.layer.zPosition" not in video_background,
+       "immersive sizing must retain the page anchor and avoid raising entire cells or changing glass")
+live_hooks = contents[sources / "Integration/System/DYPlusElementStackHooks.xm"]
+demand("frame.origin.y -= tabHeight" not in live_hooks, "live text placement must have one idempotent owner")
+demand("DYPlusRefreshFullscreenInformation(" not in player_hooks and "DYPlusRefreshFullscreenInformation(" not in live_hooks,
+       "layout hooks must enqueue information placement instead of writing geometry during CA layout")
+build_order_hash = hashlib.sha256("\n".join(unit for unit in units if unit != "Sources/DYPlus/Diagnostics/DYPlusUILog.m").encode()).hexdigest()
 demand(build_order_hash == "7ad4fd441f9ecd3227c009b44fd1732eb6742d72db1bd8c25c31cc95c28e897a", "preserve the original 105-unit hook registration order")
 demand(all(path.name.startswith("DYPlus") for path in paths), "owned source/header filenames must use DYPlus")
 strip = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|@?"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27')

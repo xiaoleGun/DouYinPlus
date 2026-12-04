@@ -8,7 +8,7 @@
 }
 
 + (NSString *)dyplusRootDir {
-    return [[self documentsDir] stringByAppendingPathComponent:@"DYYY"];
+    return [[self documentsDir] stringByAppendingPathComponent:@"DYPlus"];
 }
 
 + (NSString *)iconsDir {
@@ -31,7 +31,7 @@
     return [[self dyplusRootDir] stringByAppendingPathComponent:@"Logs"];
 }
 
-#pragma mark - 旧文件一次性迁移（幂等 move，失败留原地由读取侧回退）
+#pragma mark - 旧文件一次性迁移（幂等 move，失败或冲突保留原文件）
 
 static void DYPlusMigrateFile(NSString *oldPath, NSString *newPath) {
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -43,27 +43,39 @@ static void DYPlusMigrateFile(NSString *oldPath, NSString *newPath) {
 // 目录内全部文件迁移（成功后删除空旧目录）
 static void DYPlusMigrateDirectoryContents(NSString *oldDir, NSString *newDir) {
     NSFileManager *fm = [NSFileManager defaultManager];
+    // 不沿符号链接递归，不覆盖新目录的同名文件；冲突保留在旧目录。
+    NSDictionary *oldAttributes=[fm attributesOfItemAtPath:oldDir error:nil];
+    NSDictionary *newAttributes=[fm attributesOfItemAtPath:newDir error:nil];
+    if (![oldAttributes[NSFileType] isEqual:NSFileTypeDirectory]
+        || ![newAttributes[NSFileType] isEqual:NSFileTypeDirectory]) return;
     NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:oldDir error:nil];
     for (NSString *name in files) {
-        DYPlusMigrateFile([oldDir stringByAppendingPathComponent:name],
-                        [newDir stringByAppendingPathComponent:name]);
+        NSString *oldPath=[oldDir stringByAppendingPathComponent:name];
+        NSString *newPath=[newDir stringByAppendingPathComponent:name];
+        if ([fm fileExistsAtPath:newPath]) DYPlusMigrateDirectoryContents(oldPath,newPath);
+        else DYPlusMigrateFile(oldPath,newPath);
     }
     // 空目录清理
     NSArray<NSString *> *remaining = [fm contentsOfDirectoryAtPath:oldDir error:nil];
-    if (remaining.count == 0) {
+    if (remaining && remaining.count == 0) {
         [fm removeItemAtPath:oldDir error:nil];
     }
 }
 
 static void DYPlusMigrateLegacyFiles(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *legacy=[[DYPlusPaths documentsDir] stringByAppendingPathComponent:@"DYYY"];
+    NSString *root=[DYPlusPaths dyplusRootDir];
+    // 首次升级直接重命名同一 Documents 内的目录，不复制大文件。
+    if ([[fm attributesOfItemAtPath:legacy error:nil][NSFileType] isEqual:NSFileTypeDirectory])
+        DYPlusMigrateFile(legacy,root);
     for (NSString *dir in @[[DYPlusPaths dyplusRootDir], [DYPlusPaths iconsDir], [DYPlusPaths abTestDir],
                             [DYPlusPaths backupDir], [DYPlusPaths tempDir], [DYPlusPaths logsDir]]) {
         [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     }
+    DYPlusMigrateDirectoryContents(legacy,root);
 
     NSString *doc = [DYPlusPaths documentsDir];
-    NSString *root = [DYPlusPaths dyplusRootDir];
     NSString *logs = [DYPlusPaths logsDir];
 
     // 逆向助手数据库：Documents 根 → Logs/（平铺）

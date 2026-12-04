@@ -12,5 +12,5 @@ static inline UIColor *DYPlusSecondaryTextColor(void) {
 #define DYPlusProductName @"DouYinPlus"
 #define DYPlusPackageIdentifier @"com.xiaolegun.douyinplus"
 #define DYPlusAuthorName @"xiaoleGun"
-#define DYPlusProductVersion @"0.1"
+#define DYPlusProductVersion @"0.1.0"
 #define DYPlusRepositoryURL @"https://github.com/xiaoleGun/DouYinPlus"

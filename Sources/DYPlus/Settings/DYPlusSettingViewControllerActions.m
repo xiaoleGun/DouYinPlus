@@ -213,6 +213,9 @@
                                                            handler:^(UIAlertAction * _Nonnull action) {
                 [[NSUserDefaults standardUserDefaults] setObject:style[@"value"] forKey:@"DYYYScheduleStyle"];
                 DYPlusConfigCacheInvalidate();
+                [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
+                                                                    object:nil
+                                                                  userInfo:@{@"key": @"DYYYScheduleStyle", @"value": style[@"value"]}];
                 [self.tableView reloadData];
             }];
             [alert addAction:action];
@@ -269,6 +272,10 @@
         [filterView showWithConfirmBlock:^(NSString *selectedText) {
             [[NSUserDefaults standardUserDefaults] setObject:selectedText forKey:@"DYYYfilterKeywords"];
             [[NSUserDefaults standardUserDefaults] synchronize];
+            DYPlusConfigCacheInvalidate();
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
+                                                                object:nil
+                                                              userInfo:@{@"key": @"DYYYfilterKeywords", @"value": selectedText ?: @""}];
             [self.tableView reloadData];
         } cancelBlock:nil];
     }
@@ -412,6 +419,7 @@
         if (percent > 100) percent = 100;
         [[NSUserDefaults standardUserDefaults] setInteger:percent forKey:item.key];
         [[NSUserDefaults standardUserDefaults] synchronize];
+        DYPlusConfigCacheInvalidate();
         [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
                                                             object:nil
                                                           userInfo:@{@"key": item.key, @"value": @(percent)}];
@@ -433,6 +441,10 @@
                                                        handler:^(UIAlertAction * _Nonnull action) {
             [[NSUserDefaults standardUserDefaults] setFloat:speed.floatValue forKey:item.key];
             [[NSUserDefaults standardUserDefaults] synchronize];
+            DYPlusConfigCacheInvalidate();
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
+                                                                object:nil
+                                                              userInfo:@{@"key": item.key, @"value": speed}];
             NSIndexPath *visiblePath = [self visibleIndexPathForSettingKey:item.key] ?: indexPath;
             if (visiblePath && visiblePath.section < [self.tableView numberOfSections] &&
                 visiblePath.row < [self.tableView numberOfRowsInSection:visiblePath.section]) {
@@ -447,7 +459,7 @@
     [alert addAction:cancelAction];
     
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
-        UITableViewCell *selectedCell = [self.tableView cellForRowAtIndexPath:[self.tableView indexPathForSelectedRow]];
+        UITableViewCell *selectedCell = [self.tableView cellForRowAtIndexPath:indexPath];
         alert.popoverPresentationController.sourceView = selectedCell;
         alert.popoverPresentationController.sourceRect = selectedCell.bounds;
     }
@@ -490,9 +502,13 @@
 
     // 进度时长依赖处理
     if ([item.key isEqualToString:@"DYYYisShowScheduleDisplay"]) {
-        // 关闭时，清空样式设置
+        // 关闭时，清空样式设置并失效缓存广播变更
         if (!sender.isOn) {
             [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"DYYYScheduleStyle"];
+            DYPlusConfigCacheInvalidate();
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged"
+                                                                object:nil
+                                                              userInfo:@{@"key": @"DYYYScheduleStyle", @"value": [NSNull null]}];
         }
         // 刷新相关cell
         NSIndexPath *stylePath = [self visibleIndexPathForSettingKey:@"DYYYScheduleStyle"];
@@ -506,47 +522,6 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSUserDefaults standardUserDefaults] synchronize];
     });
-}
-
-- (void)updateClearButtonSubSwitchesUI:(NSInteger)section enabled:(BOOL)enabled {
-    NSArray<NSString *> *subKeys = @[
-        @"DYYYHideDanmaku",
-        @"DYYYEnabshijianjindu", 
-        @"DYYYHideTimeProgress",
-        @"DYYYHideSlider",
-        @"DYYYHideTabBar",
-        @"DYYYHideSpeed"
-    ];
-    
-    // 使用 DYYYSwitchManager 的方法
-    [[DYPlusSwitchManager sharedManager] updateSubSwitchesInSection:section 
-                                                         withKeys:subKeys 
-                                                          enabled:enabled 
-                                                        tableView:self.tableView 
-                                                 settingSections:self.settingSections];
-}
-
-- (void)updateLongPressSubSwitchesUI:(NSInteger)section enabled:(BOOL)enabled {
-    NSArray<NSString *> *subKeys = @[
-        @"DYYYLongPressSaveVideo",
-        @"DYYYLongPressSaveAudio",
-        @"DYYYEnableFLEX",
-        @"DYYYLongPressSaveCurrentImage",
-        @"DYYYLongPressSaveAllImages",
-        @"DYYYLongPressCopyLink",
-        @"DYYYLongPressApiDownload",
-        @"DYYYLongPressFilterUser",
-        @"DYYYLongPressFilterTitle",
-        @"DYYYLongPressTimerClose",
-        @"DYYYLongPressCreateVideo"
-    ];
-    
-    // 使用 DYYYSwitchManager 的方法
-    [[DYPlusSwitchManager sharedManager] updateSubSwitchesInSection:section 
-                                                         withKeys:subKeys 
-                                                          enabled:enabled 
-                                                        tableView:self.tableView 
-                                                 settingSections:self.settingSections];
 }
 
 - (void)textFieldDidChange:(UITextField *)textField {
@@ -593,6 +568,7 @@
     }
     
     [[NSUserDefaults standardUserDefaults] synchronize];
+    DYPlusConfigCacheInvalidate();
     
     // 在设置值保存后添加：
     [[NSNotificationCenter defaultCenter] postNotificationName:@"DYYYSettingChanged" object:nil userInfo:@{

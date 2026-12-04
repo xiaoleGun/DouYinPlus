@@ -5,11 +5,11 @@
 %hook AWESearchAnchorListModel
 
 - (BOOL)hideWords {
-	return DYPlusCachedBool(@"DYYYHideCommentViews");
+	return DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHideWords");
 }
 
 - (void)setHideWords:(BOOL)arg1 {
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHideWords")) {
 		%orig(YES);
 	} else {
 		%orig(arg1);
@@ -17,7 +17,7 @@
 }
 
 - (void)setScene:(id)arg1 {
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHideWords")) {
 		NSDictionary *customScene = @{@"hideComments" : @YES};
 		%orig(customScene);
 	} else {

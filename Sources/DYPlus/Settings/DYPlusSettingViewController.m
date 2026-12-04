@@ -14,16 +14,43 @@
 #import "Integration/Headers/DYPlusAwemeHeaders.h"
 #import "Core/UI/DYPlusUIContext.h"
 
+@interface DYPlusSettingsNavigationController : UINavigationController <UISheetPresentationControllerDelegate>
+@end
+@implementation DYPlusSettingsNavigationController
+- (BOOL)presentationControllerShouldDismiss:(UIPresentationController *)presentationController {
+    DYPlusSettingViewController *root = (DYPlusSettingViewController *)self.viewControllers.firstObject;
+    if (root.settingsIOBusy || self.presentedViewController) return NO;
+    UISheetPresentationController *sheet = self.sheetPresentationController;
+    return [sheet.selectedDetentIdentifier isEqual:UISheetPresentationControllerDetentIdentifierMedium];
+}
+- (void)presentationControllerDidAttemptToDismiss:(UIPresentationController *)presentationController {
+    DYPlusSettingViewController *root = (DYPlusSettingViewController *)self.viewControllers.firstObject;
+    if (root.settingsIOBusy || self.presentedViewController) return;
+    UISheetPresentationController *sheet = self.sheetPresentationController;
+    if ([sheet.selectedDetentIdentifier isEqual:UISheetPresentationControllerDetentIdentifierLarge]) {
+        [sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium; }];
+    }
+}
+@end
+
 void DYPlusPresentSettings(UIViewController *presenter) {
     if (!presenter || presenter.presentedViewController) return;
     UIViewController *root = presenter.navigationController.viewControllers.firstObject;
     if ([presenter isKindOfClass:DYPlusSettingViewController.class] || [root isKindOfClass:DYPlusSettingViewController.class]) return;
-    UINavigationController *navigation = [[UINavigationController alloc]
+    DYPlusSettingsNavigationController *navigation = [[DYPlusSettingsNavigationController alloc]
         initWithRootViewController:[DYPlusSettingViewController new]];
     navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+    navigation.modalTransitionStyle = UIModalTransitionStyleCoverVertical;
     if (@available(iOS 15.0, *)) {
-        navigation.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
-        navigation.sheetPresentationController.prefersGrabberVisible = YES;
+        UISheetPresentationController *sheet = navigation.sheetPresentationController;
+        sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent,
+                          UISheetPresentationControllerDetent.largeDetent];
+        sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+        sheet.prefersGrabberVisible = YES;
+        // 轻拉先停在中等高度，继续下拉才关闭；列表滚动不会反复触发扩展。
+        sheet.prefersScrollingExpandsWhenScrolledToEdge = NO;
+        sheet.preferredCornerRadius = 24.0;
+        sheet.delegate = navigation;
     }
     [presenter presentViewController:navigation animated:YES completion:nil];
 }

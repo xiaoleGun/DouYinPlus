@@ -123,10 +123,12 @@ static void updateModelData(id model) {
     
     // 粉丝
     if (cachedFollowersNumber) {
-        NSArray *followerKeys = @[@"followerCount", @"fansCount", @"fans_count"];
+        NSArray *followerKeys = @[@"followerCount", @"allFollowersCount", @"fansCount", @"fans_count"];
         for (NSString *key in followerKeys) {
             if ([model respondsToSelector:NSSelectorFromString(key)]) {
-                [model setValue:cachedFollowersNumber forKey:key];
+                @try {
+                    [model setValue:cachedFollowersNumber forKey:key];
+                } @catch (__unused NSException *e) {}
             }
         }
     }
@@ -134,13 +136,15 @@ static void updateModelData(id model) {
     // 获赞
     if (cachedLikesNumber) {
         NSArray *likeKeys = @[
-            @"totalFavorited", @"favoriteCount", @"diggCount", 
+            @"favoritedCount", @"totalFavorited", @"favoriteCount", @"diggCount",
             @"praiseCount", @"likeCount", @"like_count",
             @"total_favorited", @"favorite_count", @"digg_count"
         ];
         for (NSString *key in likeKeys) {
             if ([model respondsToSelector:NSSelectorFromString(key)]) {
-                [model setValue:cachedLikesNumber forKey:key];
+                @try {
+                    [model setValue:cachedLikesNumber forKey:key];
+                } @catch (__unused NSException *e) {}
             }
         }
     }
@@ -150,7 +154,9 @@ static void updateModelData(id model) {
         NSArray *followingKeys = @[@"followingCount", @"followCount", @"follow_count"];
         for (NSString *key in followingKeys) {
             if ([model respondsToSelector:NSSelectorFromString(key)]) {
-                [model setValue:cachedFollowingNumber forKey:key];
+                @try {
+                    [model setValue:cachedFollowingNumber forKey:key];
+                } @catch (__unused NSException *e) {}
             }
         }
     }
@@ -158,13 +164,15 @@ static void updateModelData(id model) {
     // 互关
     if (cachedMutualNumber) {
         NSArray *mutualKeys = @[
-            @"friendCount", @"mutualFriendCount", @"followFriendCount",
+            @"friendsCount", @"friendCount", @"mutualFriendCount", @"followFriendCount",
             @"mutualCount", @"friend_count", @"mutual_friend_count",
             @"follow_friend_count", @"mutual_count"
         ];
         for (NSString *key in mutualKeys) {
             if ([model respondsToSelector:NSSelectorFromString(key)]) {
-                [model setValue:cachedMutualNumber forKey:key];
+                @try {
+                    [model setValue:cachedMutualNumber forKey:key];
+                } @catch (__unused NSException *e) {}
             }
         }
     }
@@ -191,6 +199,18 @@ static void updateModelData(id model) {
     }
 }
 
+- (NSNumber *)allFollowersCount {
+    return socialStatsEnabled && cachedFollowersNumber ? cachedFollowersNumber : %orig;
+}
+
+- (void)setAllFollowersCount:(NSNumber *)count {
+    if (socialStatsEnabled && cachedFollowersNumber) {
+        %orig(cachedFollowersNumber);
+    } else {
+        %orig;
+    }
+}
+
 - (NSNumber *)followingCount {
     return socialStatsEnabled && cachedFollowingNumber ? cachedFollowingNumber : %orig;
 }
@@ -198,6 +218,18 @@ static void updateModelData(id model) {
 - (void)setFollowingCount:(NSNumber *)count {
     if (socialStatsEnabled && cachedFollowingNumber) {
         %orig(cachedFollowingNumber);
+    } else {
+        %orig;
+    }
+}
+
+- (NSNumber *)favoritedCount {
+    return socialStatsEnabled && cachedLikesNumber ? cachedLikesNumber : %orig;
+}
+
+- (void)setFavoritedCount:(NSNumber *)count {
+    if (socialStatsEnabled && cachedLikesNumber) {
+        %orig(cachedLikesNumber);
     } else {
         %orig;
     }
@@ -234,6 +266,18 @@ static void updateModelData(id model) {
 - (void)setLikeCount:(NSNumber *)count {
     if (socialStatsEnabled && cachedLikesNumber) {
         %orig(cachedLikesNumber);
+    } else {
+        %orig;
+    }
+}
+
+- (NSNumber *)friendsCount {
+    return socialStatsEnabled && cachedMutualNumber ? cachedMutualNumber : %orig;
+}
+
+- (void)setFriendsCount:(NSNumber *)count {
+    if (socialStatsEnabled && cachedMutualNumber) {
+        %orig(cachedMutualNumber);
     } else {
         %orig;
     }

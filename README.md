@@ -2,7 +2,7 @@
 
 基于 DYYY / DYYY++ 与 DYKiller 的 iOS 抖音体验增强插件，由 **xiaoleGun** 维护。对外名称为 DouYinPlus，内部模块与动态库使用 DYPlus 命名。
 
-**版本 0.1** · **arm64** · **iOS 15+** · **支持 dylib 侧载注入与 Rootless deb 安装**
+**版本 0.1.0** · **arm64** · **iOS 15+** · **支持 dylib 侧载注入与 Rootless deb 安装**
 
 [界面预览](#界面预览) · [插件功能](#插件功能) · [安装](#安装) · [使用](#使用) · [构建](#构建) · [许可](#许可)
 
@@ -42,7 +42,7 @@
 - **界面与玻璃**：底栏、评论、分享面板与页面布局；保留抖音底栏原文字和图标。
 - **内容过滤**：广告、关键词与内容筛选。
 - **评论与直播**：评论保存与复制、消息外观和直播布局。
-- **数据管理**：设置备份与恢复、插件临时文件清理和 ABTest 配置。
+- **数据与维护**：设置备份与恢复、插件临时文件清理、一键自检和 ABTest 配置。
 
 ## 安装
 
@@ -72,7 +72,7 @@
 
 ### Rootless 越狱环境
 
-安装 `com.xiaolegun.douyinplus_0.1_iphoneos-arm64.deb`，确认环境支持该插件的加载依赖，再重启抖音。deb 的安装位置为 `/var/jb` 下的动态库目录。
+安装 `com.xiaolegun.douyinplus_0.1.0_iphoneos-arm64.deb`，确认环境支持该插件的加载依赖，再重启抖音。deb 的安装位置为 `/var/jb` 下的动态库目录。
 
 软件包显示名为 **DouYinPlus**，包标识为 `com.xiaolegun.douyinplus`。
 
@@ -102,7 +102,7 @@ cp .theos/obj/DYPlus.dylib ./DYPlus.dylib
 输出：
 
 - `DYPlus.dylib`：用于 Feather 等工具的 IPA 注入。
-- `com.xiaolegun.douyinplus_0.1_iphoneos-arm64.deb`：用于 Rootless 越狱环境。
+- `com.xiaolegun.douyinplus_0.1.0_iphoneos-arm64.deb`：用于 Rootless 越狱环境。
 
 导出时使用 `.theos/obj/DYPlus.dylib`，不要使用 arm64 子目录中的未签名中间产物。Feather 注入后仍需使用自己的有效证书重新签名目标应用。
 

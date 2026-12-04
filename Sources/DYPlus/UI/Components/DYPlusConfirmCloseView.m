@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "Services/Media/DYPlusManager.h"
 #import "Core/UI/DYPlusTheme.h"
+#import "Core/UI/DYPlusUIContext.h"
 
 // 自定义确认关闭弹窗类
 @interface DYPlusConfirmCloseView : UIView
@@ -22,23 +23,24 @@
 @implementation DYPlusConfirmCloseView
 
 - (instancetype)initWithTitle:(NSString *)title message:(NSString *)message {
-    self = [super initWithFrame:UIScreen.mainScreen.bounds];
+    self = [super initWithFrame:DYPlusActiveWindowBounds()];
     if (self) {
         self.backgroundColor = DYPlusThemeBackgroundColor();
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         
         // 创建模糊效果
         BOOL isDarkMode = DYPlusThemeIsDark();
         
         self.blurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:DYPlusThemeBlurStyle()]];
         self.blurView.frame = self.bounds;
+        self.blurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         self.blurView.alpha = DYPlusThemeBlurAlpha();
         [self addSubview:self.blurView];
         
         // 内容容器 - 根据模式设置背景色
         CGFloat contentWidth = MIN(300, self.bounds.size.width - 40);
         self.contentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, contentWidth, 200)];
-        CGFloat screenHeight = UIScreen.mainScreen.bounds.size.height;
-        self.contentView.center = CGPointMake(self.frame.size.width / 2, screenHeight / 2);
+        self.contentView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
         self.contentView.backgroundColor = DYPlusThemeSurfaceColor();
         self.contentView.layer.cornerRadius = 12;
         self.contentView.layer.masksToBounds = YES;
@@ -106,10 +108,9 @@
         [self.confirmButton addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
         [buttonContainer addSubview:self.confirmButton];
         
-        // 调整内容视图高度
-        CGRect frame = self.contentView.frame;
-        frame.size.height = 216; // 更新高度以适应新布局
-        self.contentView.frame = frame;
+        // 调整内容视图高度后再应用缩放，避免 transform 与 frame 相互干扰
+        self.contentView.bounds = CGRectMake(0, 0, contentWidth, 216);
+        self.contentView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
         
         // 初始状态
         self.contentView.alpha = 0;
@@ -119,7 +120,13 @@
 }
 
 - (void)show {
-    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
+    if (!window) {
+        return;
+    }
+    self.frame = window.bounds;
+    self.blurView.frame = self.bounds;
+    self.contentView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     [window addSubview:self];
     
     [UIView animateWithDuration:0.12 animations:^{

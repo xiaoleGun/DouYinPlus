@@ -18,6 +18,13 @@
 + (UIViewController *)getActiveTopController { return DYPlusVisibleViewController(DYPlusActiveWindow().rootViewController); }
 
 + (void)showToast:(NSString *)text {
+    if (![NSThread isMainThread]) {
+        NSString *message = [text copy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self showToast:message];
+        });
+        return;
+    }
     Class toastClass = NSClassFromString(@"DUXToast");
     if (toastClass && [toastClass respondsToSelector:@selector(showText:)]) {
         [toastClass performSelector:@selector(showText:) withObject:text];

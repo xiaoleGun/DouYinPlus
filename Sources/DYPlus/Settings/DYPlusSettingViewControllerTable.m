@@ -118,8 +118,8 @@
     cell.accessibilityTraits = UIAccessibilityTraitNone;
     if (!self.isCategoryPage && !self.isSearching) {
         NSArray *summaries = @[@"倍速、画质、进度与清屏", @"长按、双击与快捷操作",
-            @"底栏、液态玻璃与页面布局", @"广告、关键词与内容筛选",
-            @"评论保存、消息与直播", @"备份、隐私与功能自检"];
+            @"全屏、底栏、液态玻璃与排版", @"广告、关键词与作品过滤",
+            @"评论、直播与消息交互", @"时间属地、备份与自检"];
         if (indexPath.section == 0) {
             cell.textLabel.text = self.sectionTitles[indexPath.row];
             cell.detailTextLabel.text = summaries[indexPath.row];
@@ -191,9 +191,6 @@
         } else if ([item.key isEqualToString:@"DYYYScheduleStyle"]) {
             cell.detailTextLabel.text = [defaults stringForKey:item.key] ?: @"默认";
         }
-    }
-    if ([item.key isEqualToString:@"DYYYEnableVideoHighestQuality"]) {
-        cell.detailTextLabel.text = @"优先选择最高码率视频源";
     }
     if ([item.key isEqualToString:@"DYYYEnableFloatClearButtonSize"]) {
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · 数值优先于预设", cell.detailTextLabel.text ?: @"默认"];

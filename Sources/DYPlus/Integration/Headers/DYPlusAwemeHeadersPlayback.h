@@ -150,27 +150,6 @@
 @end
 
 
-// 视频播放控制处理器
-@interface AWEPlayerPlayControlHandler : NSObject
-@property (nonatomic, strong) AVAudioUnitEQ *audioEQ;
-@property (nonatomic, strong) AVAudioUnitReverb *reverb;
-@property (nonatomic, assign) BOOL noiseFilterEnabled;
-@property (nonatomic, strong) UIButton *qualityButton;
-@property (nonatomic, strong) NSArray *availableQualities;
-@property (nonatomic, assign) NSInteger currentQualityIndex;
-
-- (void)parseAvailableQualities:(AWEURLModel *)urlModel;
-- (void)addQualityButton;
-- (void)applyDefaultQuality:(AVPlayerItem *)item;
-- (void)switchToQuality:(NSInteger)index;
-- (void)showQualityOptions;
-- (void)setupNoiseFilter;
-- (void)addNoiseFilterButton;
-- (void)toggleNoiseFilter;
-- (id)player;
-@end
-
-
 @interface AWEPlayInteractionUserAvatarElement : UIView
 @property(nonatomic, readonly) NSArray *subviews;
 @property(nonatomic, readonly) CGRect frame;

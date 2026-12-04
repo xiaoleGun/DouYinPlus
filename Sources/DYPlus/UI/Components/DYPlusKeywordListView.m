@@ -2,6 +2,7 @@
 #import "UI/Components/DYPlusCustomInputView.h"
 #import "Services/Media/DYPlusManager.h"
 #import "Core/UI/DYPlusTheme.h"
+#import "Core/UI/DYPlusUIContext.h"
 
 @interface DYPlusKeywordListView ()
 
@@ -20,9 +21,11 @@
 @implementation DYPlusKeywordListView
 
 - (instancetype)initWithTitle:(NSString *)title keywords:(NSArray *)keywords {
-  if (self = [super initWithFrame:UIScreen.mainScreen.bounds]) {
+  if (self = [super initWithFrame:DYPlusActiveWindowBounds()]) {
     self.keywords = [NSMutableArray arrayWithArray:keywords ?: @[]];
     self.backgroundColor = DYPlusThemeBackgroundColor();
+    self.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
     BOOL isDarkMode = DYPlusThemeIsDark();
 
@@ -30,21 +33,20 @@
     self.blurView = [[UIVisualEffectView alloc]
         initWithEffect:[UIBlurEffect effectWithStyle:DYPlusThemeBlurStyle()]];
     self.blurView.frame = self.bounds;
+    self.blurView.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.blurView.alpha = DYPlusThemeBlurAlpha();
     [self addSubview:self.blurView];
 
     // 创建内容视图 - 根据模式设置背景色
     self.contentView =
         [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 350)];
-    CGFloat screenHeight = UIScreen.mainScreen.bounds.size.height;
     self.contentView.center =
-        CGPointMake(self.frame.size.width / 2, screenHeight / 3);
-    self.originalFrame = self.contentView.frame;
+        CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     self.contentView.backgroundColor = DYPlusThemeSurfaceColor();
     self.contentView.layer.cornerRadius = 12;
     self.contentView.layer.masksToBounds = YES;
     self.contentView.alpha = 0;
-    self.contentView.transform = CGAffineTransformMakeScale(0.8, 0.8);
     [self addSubview:self.contentView];
 
     // 主标题 - 根据模式设置文本颜色
@@ -130,20 +132,32 @@
                  forControlEvents:UIControlEventTouchUpInside];
     [buttonContainer addSubview:self.confirmButton];
 
-    // 更新内容视图高度
-    CGRect frame = self.contentView.frame;
-    frame.size.height =
-        buttonContainer.frame.origin.y + buttonContainer.frame.size.height - 85;
-    self.contentView.frame = frame;
+    // 更新内容视图高度后再应用缩放，避免 transform 与 frame 相互干扰
+    self.contentView.bounds = CGRectMake(
+        0, 0, 300,
+        buttonContainer.frame.origin.y + buttonContainer.frame.size.height);
     self.contentView.center =
-        CGPointMake(self.frame.size.width / 2, screenHeight / 2);
+        CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     self.originalFrame = self.contentView.frame;
+    self.contentView.transform = CGAffineTransformMakeScale(0.8, 0.8);
   }
   return self;
 }
 
 - (void)show {
-  UIWindow *window = [UIApplication sharedApplication].keyWindow;
+  UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
+  if (!window) {
+    return;
+  }
+  self.frame = window.bounds;
+  self.blurView.frame = self.bounds;
+  CGPoint center =
+      CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+  self.contentView.center = center;
+  CGSize contentSize = self.contentView.bounds.size;
+  self.originalFrame = CGRectMake(center.x - contentSize.width * 0.5,
+                                  center.y - contentSize.height * 0.5,
+                                  contentSize.width, contentSize.height);
   [window addSubview:self];
 
   [UIView animateWithDuration:0.12

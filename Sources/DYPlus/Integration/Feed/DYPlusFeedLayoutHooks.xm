@@ -7,31 +7,56 @@
 //
 
 #import "Integration/Common/DYPlusMainHooksShared.h"
+#import "Core/UI/DYPlusUIContext.h"
 
 %hook AWEFeedTableView
+- (void)setFrame:(CGRect)frame {
+    %orig(DYPlusFullscreenFeedFrame(self,frame));
+}
 - (void)layoutSubviews {
     %orig;
 
-    if (self.superview == nil) {
-        return;
-    }
-
-    if (DYPlusCachedBool(@"DYYYisEnableFullScreen")) {
-        CGRect frame = self.frame;
-        frame.size.height = self.superview.frame.size.height;
-        self.frame = frame;
-    } else {
-        CGFloat visibleTabHeight = DYPlusVisibleTabBarHeightForView(self);
-        if (visibleTabHeight <= 0.0) return;
-        UIWindow *keyWindow = [DYPlusManager getActiveWindow];
-        if (keyWindow && keyWindow.safeAreaInsets.bottom == 0) {
-            return;
-        }
-        CGRect frame = self.frame;
-        frame.size.height = self.superview.frame.size.height - visibleTabHeight;
-        self.frame = frame;
-    }
+    DYPlusRefreshFullscreenFeedLayout(self);
+    DYPlusRefreshFeedInformationTree(self);
 }
+- (void)didMoveToWindow {
+    %orig;
+    DYPlusRefreshFullscreenFeedLayout(self);
+}
+%end
+
+// 40.7.0 的原生分页布局汇聚点（v16@0:8）；其他版本只在 ABI 完全一致时安装。
+%group DYPlusFullscreenFeedNativeLayout
+%hook AWEFeedTableViewController
+- (void)applyTableViewLayoutForAllPlatform {
+    %orig;
+    UIView *root = self.viewIfLoaded;
+    UIView *table = [root isKindOfClass:UITableView.class] ? root : DYPlusNamedSubview(self, @"tableView", root);
+    DYPlusRefreshFullscreenFeedLayout(table);
+    DYPlusRefreshFeedInformationTree(table);
+}
+%end
+%end
+
+%group DYPlusFullscreenPageHeights
+%hook AWEFeedTableViewController
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)index {
+    CGFloat original=%orig;
+    CGFloat height=DYPlusFullscreenPageHeight(table);
+    return height>0 ? height : original;
+}
+%end
+%end
+%group DYPlusFullscreenCellHeight
+%hook AWEFeedTableViewController
+- (CGFloat)cellHeight {
+    CGFloat original=%orig;
+    UIView *root=self.viewIfLoaded;
+    UIView *table=[root isKindOfClass:UITableView.class] ? root : DYPlusNamedSubview(self,@"tableView",root);
+    CGFloat height=table ? DYPlusFullscreenPageHeight(table) : 0;
+    return height>0 ? height : original;
+}
+%end
 %end
 
 static void applyTopBarTransparency(UIView *topBar) {
@@ -73,10 +98,10 @@ static void applyTopBarTransparency(UIView *topBar) {
             CGFloat finalAlpha = (alphaValue < 0.011) ? 0.011 : alphaValue;
             %orig(finalAlpha);
         } else {
-            %orig(1.0);
+            %orig(alpha);
         }
     } else {
-        %orig(1.0);
+        %orig(alpha);
     }
 }
 %end
@@ -94,10 +119,23 @@ static void applyTopBarTransparency(UIView *topBar) {
 
 %ctor {
     %init;
-
+    Class feedClass = NSClassFromString(@"AWEFeedTableViewController");
+    Method nativeLayout = class_getInstanceMethod(feedClass, @selector(applyTableViewLayoutForAllPlatform));
+    if (nativeLayout && strcmp(method_getTypeEncoding(nativeLayout), "v16@0:8") == 0) {
+        %init(DYPlusFullscreenFeedNativeLayout);
+    }
+    Method row=class_getInstanceMethod(feedClass,@selector(tableView:heightForRowAtIndexPath:));
+    Method height=class_getInstanceMethod(feedClass,@selector(cellHeight));
+    if (row && strcmp(method_getTypeEncoding(row),"d32@0:8@16@24")==0) %init(DYPlusFullscreenPageHeights);
+    if (height && strcmp(method_getTypeEncoding(height),"d16@0:8")==0) %init(DYPlusFullscreenCellHeight);
     // 初始化红包激励挂件容器视图类组
     Class incentivePendantClass = objc_getClass("AWEIncentiveSwiftImplDOUYINLite.IncentivePendantContainerView");
     if (incentivePendantClass) {
         %init(IncentivePendantGroup, AWEIncentiveSwiftImplDOUYINLite_IncentivePendantContainerView = incentivePendantClass);
     }
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"DYYYSettingChanged" object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+            // 弱注册表只刷新已确认的 Feed；离屏列表由 didMoveToWindow 补齐。
+            DYPlusRefreshFullscreenFeeds();
+        }];
 }

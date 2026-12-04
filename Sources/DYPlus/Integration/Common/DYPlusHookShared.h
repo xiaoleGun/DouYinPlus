@@ -72,16 +72,17 @@ extern void reloadClearButtonConfiguration(void);
 #define DYPlusMediaTypeAudio MediaTypeAudio
 #define DYPlusMediaTypeHeic MediaTypeHeic
 
-@interface AWEIMReusableCommonCell : UIView
-@property (nonatomic, strong) id currentContext;
+@interface AWEIMReusableCommonCell : UITableViewCell
+@property (nonatomic, weak) id currentContext;
 @end
 
 @interface AWEIMMessageComponentContext : NSObject
-@property (nonatomic, strong) id message;
+@property (nonatomic, weak) id message;
 @end
 
 @interface AWEIMGiphyMessage : NSObject
-@property (nonatomic, strong) AWEURLModel *giphyURL;
+@property (nonatomic, copy) AWEURLModel *giphyURL;
+@property (nonatomic, copy) NSString *animateURL;
 @end
 
 @interface AWEIMCustomMenuModel : NSObject

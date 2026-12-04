@@ -15,6 +15,7 @@ static Class plusContainerButtonClass = nil;
 static Class plusButtonClass = nil;
 static Class plusInnerButtonClass = nil;
 static Class tabBarButtonClass = nil;
+static __weak AWENormalModeTabBar *gLastNormalTabBar = nil;
 
 + (void)initialize {
     if (self == [%c(AWENormalModeTabBar) class]) {
@@ -54,12 +55,14 @@ static Class tabBarButtonClass = nil;
 - (void)didMoveToWindow {
     %orig;
     if (self.window) {
+        gLastNormalTabBar = self;
         [self performSelector:@selector(dyplus_initializeOriginalTabBarHeight)];
     }
 }
 
 - (void)layoutSubviews {
     %orig;
+    gLastNormalTabBar = self;
 
     if (originalTabHeight <= 0) {
         [self performSelector:@selector(dyplus_initializeOriginalTabBarHeight)];
@@ -175,7 +178,7 @@ static Class tabBarButtonClass = nil;
     }
 
     // 背景和分隔线处理
-    BOOL hideBottomBg = DYPlusGetBool(@"DYYYisHiddenBottomBg");
+    BOOL hideBottomBg = DYPlusCachedBool(@"DYYYisHiddenBottomBg");
     BOOL enableFullScreen = DYPlusCachedBool(@"DYYYisEnableFullScreen");
 
     if (hideBottomBg || enableFullScreen) {
@@ -312,4 +315,14 @@ static Class tabBarButtonClass = nil;
 
 %ctor {
     %init;
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"DYYYSettingChanged"
+                                                      object:nil
+                                                       queue:NSOperationQueue.mainQueue
+                                                  usingBlock:^(__unused NSNotification *note) {
+        AWENormalModeTabBar *bar = gLastNormalTabBar;
+        if (bar.window) {
+            [bar setNeedsLayout];
+            [bar layoutIfNeeded];
+        }
+    }];
 }

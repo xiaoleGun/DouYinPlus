@@ -2,6 +2,7 @@
 #import "Services/Media/DYPlusManager.h"
 #import "Core/Utilities/DYPlusUtils.h"
 #import "Core/UI/DYPlusTheme.h"
+#import "Core/UI/DYPlusUIContext.h"
 
 @interface DYPlusToast ()
 
@@ -14,6 +15,7 @@
 @property(nonatomic, strong) UIView *progressView;
 @property(nonatomic, assign)
     BOOL isShowingSuccessAnimation; // 新增属性，标记是否正在显示成功动画
+@property(nonatomic, assign) BOOL isDismissing;
 
 @end
 
@@ -148,10 +150,18 @@
 }
 
 - (void)show {
-  UIWindow *window = [UIApplication sharedApplication].keyWindow;
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self show];
+    });
+    return;
+  }
+  UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
   if (!window)
     return;
 
+  self.frame = window.bounds;
+  self.containerView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
   [window addSubview:self];
 
   [UIView animateWithDuration:0.3
@@ -161,6 +171,16 @@
 }
 
 - (void)dismiss {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self dismiss];
+    });
+    return;
+  }
+  if (self.isDismissing) {
+    return;
+  }
+  self.isDismissing = YES;
   if (self.allowSuccessAnimation && !self.isShowingSuccessAnimation &&
       !self.isCancelled) {
     self.isShowingSuccessAnimation = YES;
@@ -185,9 +205,14 @@
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)gesture {
+  if (self.isCancelled || self.isDismissing) {
+    return;
+  }
   self.isCancelled = YES;
-  if (self.cancelBlock) {
-    self.cancelBlock();
+  void (^block)(void) = self.cancelBlock;
+  self.cancelBlock = nil;
+  if (block) {
+    block();
   }
   [self dismiss];
 }
@@ -436,18 +461,20 @@
 }
 
 + (void)showSuccessToastWithMessage:(NSString *)message {
-    DYPlusToast *toast = [[DYPlusToast alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    DYPlusToast *toast = [[DYPlusToast alloc] initWithFrame:DYPlusActiveWindowBounds()];
     [toast showSuccessToastWithMessage:message completion:nil];
 }
 
 - (void)showSuccessToastWithMessage:(NSString *)message completion:(nullable void (^)(void))completion {
-    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    UIWindow *window = DYPlusActiveWindow() ?: [UIApplication sharedApplication].keyWindow;
     if (!window)
         return;
     for (UIGestureRecognizer *gesture in self.containerView.gestureRecognizers) {
         [self.containerView removeGestureRecognizer:gesture];
     }
     
+    self.frame = window.bounds;
+    self.containerView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     [window addSubview:self];
 
     self.percentLabel.text = message ?: @"成功";

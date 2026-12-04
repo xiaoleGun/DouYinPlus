@@ -289,10 +289,13 @@
                              dataSource, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     
     // 添加按钮
+    __weak UIViewController *weakPickerVC = pickerVC;
     UIButton *cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
     cancelButton.frame = CGRectMake(20, pickerContainer.frame.origin.y + pickerContainer.frame.size.height + 20, 100, 44);
     [cancelButton setTitle:@"取消" forState:UIControlStateNormal];
-    [cancelButton addTarget:pickerVC action:@selector(dismissViewControllerAnimated:completion:) forControlEvents:UIControlEventTouchUpInside];
+    [cancelButton addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        [weakPickerVC dismissViewControllerAnimated:YES completion:nil];
+    }] forControlEvents:UIControlEventTouchUpInside];
     [pickerVC.view addSubview:cancelButton];
     
     UIButton *confirmButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -301,7 +304,6 @@
     [pickerVC.view addSubview:confirmButton];
     
     // 确认按钮事件
-    __weak UIViewController *weakPickerVC = pickerVC;
     [confirmButton addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
         // 当选择完成后调用代理方法
         if ([delegate respondsToSelector:@selector(citySelectorDidSelect:provinceName:cityCode:cityName:districtCode:districtName:)]) {

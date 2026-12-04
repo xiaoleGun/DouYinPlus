@@ -18,7 +18,7 @@ extern "C" {
 UITabBar *DYPlusGlassTabBarCurrent(void);
 
 /// 当前挂载中的拍摄圆键；功能关闭时为 nil。
-UIVisualEffectView *DYPlusGlassPlusKeyCurrent(void);
+UIView *DYPlusGlassPlusKeyCurrent(void);
 
 /// 悬浮胶囊本体（_UITabBarItemPlatterView）。音频可视化的环绕轮廓以它为准。
 UIView *DYPlusGlassPlatterCurrent(void);

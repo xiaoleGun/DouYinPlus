@@ -140,6 +140,51 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
+/** 全屏 viewport 只依赖父 bounds，不随底栏显隐或倍速 UI 改变。 */
+CGRect DYPlusFullscreenViewportFrame(UIView *view, CGRect proposed);
+/** 视频详情/搜索/合集等推入页使用宿主分页和输入栏布局，不套首页全屏规则。 */
+BOOL DYPlusUsesNativeVideoDetailLayout(UIView *view);
+/** 首页全屏的分页高度、滚动落点使用同一基准；不处理玻璃颜色/材质。 */
+CGFloat DYPlusFullscreenPageHeight(UIView *feed);
+CGRect DYPlusFullscreenFeedFrame(UIView *feed, CGRect proposed);
+void DYPlusRefreshFullscreenFeedLayout(UIView *feed);
+void DYPlusRefreshFullscreenFeeds(void);
+void DYPlusRefreshVideoPresentationForRenderer(UIView *renderer);
+CGRect DYPlusVideoFrameForNativeWrite(UIView *renderer, CGRect proposed);
+void DYPlusVideoContainerTransformChanged(UIView *view);
+CGRect DYPlusVideoPresentationFrame(UIView *renderer, CGRect canvas);
+void DYPlusPrepareFullscreenInformationLayout(UIView *view);
+BOOL DYPlusInformationGeometryManaged(UIView *view);
+CGRect DYPlusInformationFrameForHostWrite(UIView *view, CGRect frame);
+CGPoint DYPlusInformationCenterForHostWrite(UIView *view, CGPoint center);
+CGAffineTransform DYPlusInformationTransformForHostWrite(UIView *view, CGAffineTransform transform);
+void DYPlusInformationDidWriteGeometry(UIView *view);
+void DYPlusBeginExternalInformationWrite(void);
+void DYPlusEndExternalInformationWrite(void);
+CGAffineTransform DYPlusInformationOriginalTransform(UIView *view);
+void DYPlusForgetExternalInformationGeometry(UIView *view);
+void DYPlusTrackExternalInformationGeometry(UIView *view, CGAffineTransform original, CGAffineTransform applied);
+void DYPlusRefreshFullscreenInformation(UIView *root);
+void DYPlusScheduleFullscreenInformation(UIView *root);
+void DYPlusScheduleInformationForView(UIView *view);
+void DYPlusScheduleCommerceViewport(UIView *view);
+BOOL DYPlusCommerceViewportManaged(UIView *view);
+CGRect DYPlusCommerceViewportFrame(UIView *view, CGRect proposed);
+BOOL DYPlusCommerceViewportNeedsReflow(UIView *view);
+void DYPlusRefreshCommerceViewportForView(UIView *view);
+void DYPlusRefreshFeedInformationTree(UIView *root);
+void DYPlusRefreshFeedInformationOverlays(void);
+/** 快进提示只平移底部文字/小背景，锚定实时底栏，不移动整屏遮罩。 */
+void DYPlusPrepareFastSpeedLayout(UIView *view);
+void DYPlusRefreshFastSpeedLayout(UIView *view);
+void DYPlusRefreshFullscreenBackground(UIView *view);
+void DYPlusRefreshLandscapeEntry(UIView *view);
+void DYPlusRefreshLandscapeEntriesForView(UIView *view);
+CGRect DYPlusAspectFitVideoFrame(UIView *renderer, CGRect proposed);
+// 名称保留兼容；当前行为为竖屏等比填充、横屏/细长竖屏完整适配。
+CGPoint DYPlusAspectFitVideoCenter(UIView *renderer, CGPoint proposed);
+CGRect DYPlusFullscreenPlayerFrame(UIView *player, CGRect proposed);
+
 // DYYY 统一使用的功能键，并兼容历史功能键迁移。
 FOUNDATION_EXPORT NSString * const DYPlusKeyCommentHideBottomBar;
 FOUNDATION_EXPORT NSString * const DYPlusKeyCommentMediaCleanBottomBar;

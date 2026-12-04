@@ -112,7 +112,7 @@
 - (void)layoutSubviews {
 	%orig;
 
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHideShowPlayletComment")) {
 		[self setHidden:YES];
 	}
 }
@@ -134,7 +134,7 @@
 - (void)layoutSubviews {
 	%orig;
 
-	if (DYPlusCachedBool(@"DYYYHideCommentViews")) {
+	if (DYPlusCachedBool(@"DYYYHideCommentViews") || DYPlusCachedBool(@"DYYYHideCommentMusicAnchor")) {
 		[self setHidden:YES];
 	}
 

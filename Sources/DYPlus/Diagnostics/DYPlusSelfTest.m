@@ -7,6 +7,7 @@
 #import "Services/Media/DYPlusScreenshot.h"
 #import "Integration/Playback/DYPlusFloatSpeedButton.h"
 #import "Diagnostics/DYPlusCrashCatcher.h"
+#import "Diagnostics/DYPlusUILog.h"
 #import "Core/Storage/DYPlusPaths.h"
 #ifndef DYPLUS_RELEASE_BUILD
 #import "Vendor/FLEX/x/Decrypt/DYYYDatabaseManager.h"
@@ -126,14 +127,16 @@ static DYPlusSelfTestResult *DYPlusTestConfigCache(void) {
 
 // 3. 播放页 Hook 类
 static DYPlusSelfTestResult *DYPlusTestPlaybackHooks(void) {
-    return DYPlusCheckClassesWithOptional(@"播放页 Hook",
-        @[@"AWEPlayInteractionViewController",
-          @"AWEAwemePlayVideoViewController",
-          @"AWEPlayInteractionTimestampElement",
-          @"AWEStoryProgressContainerView",
-          @"AWEPlayInteractionProgressContainerView",
-          @"AWEDPlayerProgressContainerView"],
-        @[@"AWEPlayerPlayControlHandler"]);
+    return DYPlusCheckClasses(@"播放页 Hook", @[
+        @"AWEPlayInteractionViewController",
+        @"AWEAwemePlayVideoViewController",
+        @"AWEPlayInteractionTimestampElement",
+        @"AWEStoryProgressContainerView",
+        @"AWEPlayInteractionProgressContainerView",
+        @"AWEDPlayerProgressContainerView",
+        @"AWEVideoModel",
+        @"AWEVideoBSModel"
+    ]);
 }
 
 // 4. feed 功能类与配置
@@ -178,11 +181,14 @@ static DYPlusSelfTestResult *DYPlusTestSpeedClear(void) {
 
 // 6. 长按面板/评论类
 static DYPlusSelfTestResult *DYPlusTestPanelComment(void) {
+    BOOL hasHeaderView =
+        NSClassFromString(@"AWECommentCommerceSwiftImpl.CommentHeaderGeneralView") != nil ||
+        NSClassFromString(@"AWECommentPanelHeaderSwiftImpl.CommentHeaderGeneralView") != nil;
     return DYPlusCheckClassesWithOptional(@"长按面板/评论",
         @[@"AWEModernLongPressPanelTableViewController",
           @"AWELongPressPanelManager",
           @"AWECommentInputViewSwiftImpl.CommentInputContainerView"],
-        @[@"AWECommentPanelHeaderSwiftImpl.CommentHeaderGeneralView"]);
+        hasHeaderView ? @[] : @[@"AWECommentPanelHeaderSwiftImpl.CommentHeaderGeneralView"]);
 }
 
 // 7. 下载/保存模块
@@ -232,18 +238,27 @@ static DYPlusSelfTestResult *DYPlusTestCity(void) {
 
 // 9. 社交统计
 static DYPlusSelfTestResult *DYPlusTestSocialStats(void) {
-    DYPlusSelfTestResult *classResult = DYPlusCheckClasses(@"社交统计", @[
-        @"AWEUserModel",
-        @"AWEProfileSocialStatisticView"
-    ]);
-    if (classResult.status != 0) {
-        return classResult;
+    NSString *statsViewClassName =
+        NSClassFromString(@"AWEProfileSocialStatisticView") ? @"AWEProfileSocialStatisticView" :
+        (NSClassFromString(@"AWEProfileSocialStatisticViewV2") ? @"AWEProfileSocialStatisticViewV2" : nil);
+    NSMutableArray<NSString *> *missing = [NSMutableArray array];
+    if (!NSClassFromString(@"AWEUserModel")) {
+        [missing addObject:@"AWEUserModel"];
+    }
+    if (!statsViewClassName) {
+        [missing addObject:@"AWEProfileSocialStatisticView"];
+    }
+    if (missing.count > 0) {
+        return DYPlusMakeResult(@"社交统计", DYPlusSelfTestStatusWarn,
+            [NSString stringWithFormat:@"缺失核心类: %@; 相关功能失效",
+             [missing componentsJoinedByString:@"; "]]);
     }
     BOOL enabled = DYPlusCachedBool(@"DYYYEnableSocialStatsCustom");
     NSString *followers = DYPlusCachedString(@"DYYYCustomFollowers");
     NSString *likes = DYPlusCachedString(@"DYYYCustomLikes");
-    return DYPlusMakeResult(@"社交统计", 0,
-        [NSString stringWithFormat:@"关键类存在; 开关=%@, 粉丝=%@, 获赞=%@",
+    return DYPlusMakeResult(@"社交统计", DYPlusSelfTestStatusPass,
+        [NSString stringWithFormat:@"关键类存在(%@); 开关=%@, 粉丝=%@, 获赞=%@",
+         statsViewClassName,
          enabled ? @"开" : @"关",
          followers.length ? followers : @"(未设置)", likes.length ? likes : @"(未设置)"]);
 }
@@ -306,14 +321,14 @@ static DYPlusSelfTestResult *DYPlusTestFileSystem(void) {
     NSError *err = nil;
     [[NSFileManager defaultManager] createDirectoryAtPath:dyplusPath withIntermediateDirectories:YES attributes:nil error:&err];
     if (err) {
-        return DYPlusMakeResult(@"文件系统", 2, [NSString stringWithFormat:@"创建 DYYY 目录失败: %@", err.localizedDescription]);
+        return DYPlusMakeResult(@"文件系统", 2, [NSString stringWithFormat:@"创建 DYPlus 目录失败: %@", err.localizedDescription]);
     }
     NSString *probeFile = [[DYPlusPaths tempDir] stringByAppendingPathComponent:@".selftest"];
     [[NSFileManager defaultManager] createDirectoryAtPath:[DYPlusPaths tempDir] withIntermediateDirectories:YES attributes:nil error:nil];
     BOOL writable = [@"ok" writeToFile:probeFile atomically:YES encoding:NSUTF8StringEncoding error:&err];
     [[NSFileManager defaultManager] removeItemAtPath:probeFile error:nil];
     if (writable) {
-        return DYPlusMakeResult(@"文件系统", 0, @"Documents/DYYY 分类目录可读写");
+        return DYPlusMakeResult(@"文件系统", 0, @"Documents/DYPlus 分类目录可读写");
     }
     return DYPlusMakeResult(@"文件系统", 2, [NSString stringWithFormat:@"目录不可写: %@", err.localizedDescription]);
 }
@@ -380,7 +395,7 @@ static DYPlusSelfTestResult *DYPlusTestCrashCatcher(void) {
     BOOL dirExists = [[NSFileManager defaultManager] fileExistsAtPath:[DYPlusPaths logsDir]];
     if (dirExists) {
         return DYPlusMakeResult(@"崩溃日志抓取", 0,
-            [NSString stringWithFormat:@"已安装, 日志平铺于 DYYY/Logs(保留最近 3 份), 已有 %lu 份", (unsigned long)logs.count]);
+            [NSString stringWithFormat:@"已安装, 日志平铺于 DYPlus/Logs(保留最近 3 份), 已有 %lu 份", (unsigned long)logs.count]);
     }
     return DYPlusMakeResult(@"崩溃日志抓取", 2, @"日志目录未创建");
 }
@@ -422,7 +437,9 @@ static DYPlusSelfTestResult *DYPlusTestCrashCatcher(void) {
                                                                    style:UIBarButtonItemStylePlain
                                                                   target:self
                                                                    action:@selector(copyReport)];
-    self.navigationItem.rightBarButtonItem = copyButton;
+    UIBarButtonItem *exportButton=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.up"] style:UIBarButtonItemStylePlain target:self action:@selector(exportUILog:)];
+    exportButton.accessibilityLabel=@"导出UI日志";
+    self.navigationItem.rightBarButtonItems = @[copyButton,exportButton];
 
     UIView *dimmingView = [[UIView alloc] initWithFrame:self.view.bounds];
     dimmingView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -527,6 +544,7 @@ static DYPlusSelfTestResult *DYPlusTestCrashCatcher(void) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    if ([self.presentedViewController isKindOfClass:UIActivityViewController.class]) return;
     self.isExiting = YES;
     self.finished = YES;
 }
@@ -549,6 +567,19 @@ static DYPlusSelfTestResult *DYPlusTestCrashCatcher(void) {
     }
     [UIPasteboard generalPasteboard].string = report;
     [DYPlusManager showToast:@"自检报告已复制"];
+}
+
+- (void)exportUILog:(UIBarButtonItem *)sender {
+    if (self.presentedViewController) return;
+    sender.enabled=NO;__weak typeof(self) weakSelf=self;
+    DYPlusUILogExport(^(NSURL *url){
+        sender.enabled=YES;typeof(self) self=weakSelf;
+        if (!self.view.window || self.presentedViewController) return;
+        if (!url) {[DYPlusManager showToast:@"日志导出失败"];return;}
+        UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+        sheet.popoverPresentationController.barButtonItem=sender;
+        [self presentViewController:sheet animated:YES completion:nil];
+    });
 }
 
 - (void)scheduleTableRefresh {
